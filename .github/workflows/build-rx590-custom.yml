@@ -62,7 +62,9 @@ jobs:
         run: |
           cargo test --locked -p larp-shader --lib legacy_mul_add_zero
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo test --locked -p larp-shader --test key
+          cargo test --locked -p larp-shader --test key gcn_float_cache_tracks_wave_range_and_policy
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-shader --test key each_later_switch_when_set_changes_signature
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-gpu --lib frame_generation_
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
