@@ -1,8 +1,97 @@
 diff --git a/crates/larp-gpu/src/ambient.rs b/crates/larp-gpu/src/ambient.rs
-index eef7666..816878c 100644
+index eef7666..1f140df 100644
 --- a/crates/larp-gpu/src/ambient.rs
 +++ b/crates/larp-gpu/src/ambient.rs
-@@ -1345,7 +1345,14 @@ RWTexture2D<uint> light : register(u0);
+@@ -116,6 +116,25 @@ pub(crate) fn output_view_valid(role: Role, dimension: u32, format: u32, width:
+     })
+ }
+ 
++pub(crate) fn spec_output_view_valid(
++    expected_format: u32,
++    dimension: u32,
++    format: u32,
++    width: u64,
++    height: u32,
++    slices: u16,
++    samples: u32,
++    view: Option<[u32; 10]>,
++) -> bool {
++    if width == 0 || width > u64::from(u32::MAX) || height == 0 || slices != 1 || samples != 1 {
++        return false;
++    }
++    if dimension != 3 || format != expected_format {
++        return false;
++    }
++    view.is_none_or(|v| crate::resource::pc_format(v[0]) == expected_format && v[1] == 4 && v[2] == 0 && v[3] == 0)
++}
++
+ #[cfg(test)]
+ #[test]
+ fn output_views_match_native_ambient_shader_types() {
+@@ -176,6 +195,14 @@ fn is_miss(container: &[u8]) -> bool {
+ /// and reads the scene's depth, and where the other writes the light of
+ /// visible surfaces: root parameter and place in its table, in dwords.
+ pub(crate) const LIGHT: (u8, u32) = (1, 176);
++/// Screen-probe specular GI UAVs written alongside [`LIGHT`] by
++/// `CS_ScreenProbes_TemporalResolve_*` (`outSpec2P` R32_UINT, `outSpecP`
++/// secondary/skin translucent coat R32_UINT, and `outSpecAlways` R11G11B10).
++/// Without RT, missed screen-probe rays inject raw sky radiance (20-60+ HDR)
++/// into skin/hair/cloth/window frames through these three buffers.
++pub(crate) const SPEC_PACKED: (u8, u32) = (1, 152);
++pub(crate) const SPEC_TRANS_PACKED: (u8, u32) = (1, 160);
++pub(crate) const SPEC_ALWAYS: (u8, u32) = (1, 192);
+ pub(crate) const DEPTH: (u8, u32) = (0, 464);
+ pub(crate) const RADIANCE: (u8, u32) = (1, 16);
+ /// Where the light the air scatters is.
+@@ -447,6 +474,35 @@ fn chroma_scrub_for(env: Option<&std::ffi::OsStr>) -> bool {
+     env.is_some_and(|v| v == "1")
+ }
+ 
++/// Per-channel cap on screen-probe specular GI UAVs in non-RT mode as a
++/// multiple of the local ambient estimate `found`
++/// (`LARP_AMBIENT_SPEC_PROBE_CAP`; default `1.0` when RT is off, `0` disables).
++fn parse_spec_probe_cap(set: &str) -> f32 {
++    let trimmed = set.trim();
++    if trimmed.eq_ignore_ascii_case("off") || trimmed.eq_ignore_ascii_case("false") {
++        return 0.0;
++    }
++    trimmed
++        .parse::<f32>()
++        .ok()
++        .filter(|v| v.is_finite() && *v > 0.0)
++        .map_or(0.0, |v| v.min(4.0))
++}
++
++fn spec_probe_cap() -> f32 {
++    static CAP: OnceLock<f32> = OnceLock::new();
++    *CAP.get_or_init(|| {
++        if let Ok(val) = std::env::var("LARP_AMBIENT_SPEC_PROBE_CAP") {
++            return parse_spec_probe_cap(&val);
++        }
++        if !crate::rt::on() { 1.0 } else { 0.0 }
++    })
++}
++
++pub(crate) fn spec_probe_cap_on() -> bool {
++    !crate::rt::on() && spec_probe_cap() > 0.0
++}
++
+ /// Strength and radius of the creases' shade.
+ fn shade() -> [f32; 2] {
+     static SET: OnceLock<[f32; 2]> = OnceLock::new();
+@@ -1342,10 +1398,26 @@ void bound_light(uint3 at : SV_DispatchThreadID, uint tid : SV_GroupIndex) {
+ 
+ #ifdef RAISE
+ RWTexture2D<uint> light : register(u0);
++#ifdef SPEC_PROBE_CAP
++#define RS_SPEC "RootConstants(num32BitConstants=40, b0), DescriptorTable(SRV(t0, flags=DESCRIPTORS_VOLATILE)), DescriptorTable(UAV(u0)), UAV(u1), UAV(u2), DescriptorTable(UAV(u3)), DescriptorTable(UAV(u4)), DescriptorTable(UAV(u5))"
++#ifndef SPEC_CAP_MUL
++#define SPEC_CAP_MUL 1.0
++#endif
++RWTexture2D<uint> spec_packed : register(u3);
++RWTexture2D<uint> spec_trans : register(u4);
++RWTexture2D<float3> spec_always : register(u5);
++#endif
  #ifndef AO_TAPS
  #define AO_TAPS 12
  #endif
@@ -18,7 +107,71 @@ index eef7666..816878c 100644
  static const float2 AO_OFFSETS[6] = {
      float2(0.2886751346, 0.0000000000),
      float2(-0.3686844390, 0.3377451471),
-@@ -1712,12 +1719,14 @@ fn make(device: &ID3D12Device, buffer: impl Fn(u64) -> Option<ID3D12Resource>) -
+@@ -1426,7 +1498,11 @@ void raise_without_depth(uint3 at : SV_DispatchThreadID) {
+     light[p] = pack(max(was, estimate));
+ }
+ 
++#ifdef SPEC_PROBE_CAP
++[RootSignature(RS_SPEC)]
++#else
+ [RootSignature(RS)]
++#endif
+ [numthreads(8, 8, 1)]
+ void raise(uint3 at : SV_DispatchThreadID) {
+     float2 size = float2(width, height);
+@@ -1562,6 +1638,31 @@ void raise(uint3 at : SV_DispatchThreadID) {
+     // Never under `least` times the estimate (1 without rays; the band's with them).
+     float3 now = max(was, found * least);
+     light[p] = pack(now);
++#ifdef SPEC_PROBE_CAP
++    if (no_ray != 0 && SPEC_CAP_MUL > 0.0) {
++        // Without RT, missed screen-probe rays inject raw sky radiance (20-60+ HDR)
++        // into rough/skin specular GI (`outSpec2P`, `outSpecP`, `outSpecAlways`),
++        // turning characters and beds near windows cold silver-white. Bound each
++        // non-zero texel per-channel by the local scene estimate while leaving
++        // zeroed pixels untouched.
++        float3 scap = max(found, 0.0) * SPEC_CAP_MUL;
++        uint sp2 = spec_packed[p];
++        if (sp2 != 0u) {
++            float3 s = unpack(sp2);
++            if (any(s > scap)) spec_packed[p] = pack(min(s, scap));
++        }
++        uint spt = spec_trans[p];
++        if (spt != 0u) {
++            float3 s = unpack(spt);
++            if (any(s > scap)) spec_trans[p] = pack(min(s, scap));
++        }
++        float3 sa = spec_always[p];
++        if (!finite3(sa) || any(sa > scap)) {
++            float3 s = finite3(sa) ? max(sa, 0.0) : 0.0;
++            spec_always[p] = min(s, scap);
++        }
++    }
++#endif
+     if (once > 0.0) {
+         // At the places the next keep reads, the share of the light that is
+         // the title's own.
+@@ -1631,6 +1732,11 @@ struct PerfPass {
+     probes: u32,
+ }
+ 
++struct SpecRaisePass {
++    root: ID3D12RootSignature,
++    raise: ID3D12PipelineState,
++}
++
+ struct WorldPass {
+     keep: ID3D12PipelineState,
+     place: ID3D12PipelineState,
+@@ -1655,6 +1761,7 @@ struct Pass {
+     hybrid: Option<HybridPass>,
+     world: Option<WorldPass>,
+     raise: ID3D12PipelineState,
++    spec_raise: Option<SpecRaisePass>,
+     raise_without_depth: Option<ID3D12PipelineState>,
+     air: ID3D12PipelineState,
+     reflect: Option<ID3D12PipelineState>,
+@@ -1712,12 +1819,14 @@ fn make(device: &ID3D12Device, buffer: impl Fn(u64) -> Option<ID3D12Resource>) -
          (pipeline("PLACE", s!("place"))?, pipeline("GATHER", s!("gather"))?, None)
      };
      let probes = match std::env::var("LARP_AMBIENT_PROBE_GRID").as_deref() {
@@ -33,7 +186,134 @@ index eef7666..816878c 100644
          Ok("6") => 6,
          Ok("8") => 8,
          _ => 12,
-@@ -2446,8 +2455,10 @@ mod tests {
+@@ -1755,6 +1864,46 @@ fn make(device: &ID3D12Device, buffer: impl Fn(u64) -> Option<ID3D12Resource>) -
+         })
+     })().inspect_err(|e| tracing::warn!(error = %e, "no history-aware diffuse light; keeping the spatial estimate")).ok() } else { None };
+     let raise = pipeline("RAISE", s!("raise"))?;
++    let spec_cap = spec_probe_cap();
++    let spec_raise = if !crate::rt::on() && spec_cap > 0.0 {
++        (|| -> windows::core::Result<SpecRaisePass> {
++            let mut defs = String::from("RAISE
++#define SPEC_PROBE_CAP
++");
++            defs.push_str(&format!("#define SPEC_CAP_MUL {spec_cap:?}
++"));
++            if perf.is_some() {
++                defs.push_str(&format!("#define AO_TAPS {ao_taps}
++"));
++                if fast_resolve {
++                    defs.push_str("#define PROBE_Z_CACHE
++#define FAST_RESOLVE
++");
++                }
++            }
++            let code = crate::host::compile(
++                &format!("#define {defs}{stable}{turn_hold_def}#define HOLD {:?}
++#define FLOOR {:?}
++{SOURCE}", hold(), floor_level()),
++                s!("raise"),
++                s!("cs_5_1"),
++            )?;
++            // SAFETY: RS_SPEC is embedded inside the shader bytecode; plain D3D12 creations.
++            unsafe {
++                let spec_root: ID3D12RootSignature = device.CreateRootSignature(0, &code)?;
++                let desc = D3D12_COMPUTE_PIPELINE_STATE_DESC {
++                    pRootSignature: std::mem::transmute_copy(&spec_root),
++                    CS: D3D12_SHADER_BYTECODE { pShaderBytecode: code.as_ptr().cast(), BytecodeLength: code.len() },
++                    ..Default::default()
++                };
++                Ok(SpecRaisePass { root: spec_root, raise: device.CreateComputePipelineState(&desc)? })
++            }
++        })()
++            .inspect_err(|e| tracing::warn!(error = %e, "screen-probe specular GI cap unavailable; keeping standard diffuse raise"))
++            .ok()
++    } else {
++        None
++    };
+     let raise_without_depth = if larp_shader::emit::host_is_amd() && larp_shader::emit::mesh_emulation() && !crate::rt::on() {
+         pipeline("RAISE", s!("raise_without_depth"))
+             .inspect_err(|error| tracing::warn!(%error, "depth-free diffuse recovery unavailable"))
+@@ -1781,6 +1930,7 @@ fn make(device: &ID3D12Device, buffer: impl Fn(u64) -> Option<ID3D12Resource>) -
+         hybrid,
+         world,
+         raise,
++        spec_raise,
+         raise_without_depth,
+         air,
+         reflect,
+@@ -1998,6 +2148,15 @@ pub(crate) fn fill_asked() -> bool {
+     }
+ }
+ 
++/// Validated screen-probe specular GI UAVs bound alongside [`Views::image`] for
++/// [`Role::Resolve`] in non-RT mode (`outSpec2P`, `outSpecP`, `outSpecAlways`).
++#[derive(Clone, Copy)]
++pub(crate) struct SpecProbeViews {
++    pub(crate) spec_packed: D3D12_GPU_DESCRIPTOR_HANDLE,
++    pub(crate) spec_trans: D3D12_GPU_DESCRIPTOR_HANDLE,
++    pub(crate) spec_always: D3D12_GPU_DESCRIPTOR_HANDLE,
++}
++
+ /// What the passes read and write, as views in the heap the list has set.
+ pub(crate) struct Views {
+     /// The image the title's program just wrote.
+@@ -2010,6 +2169,8 @@ pub(crate) struct Views {
+     /// The size of the depth (the image's but for [`Role::Miss`]).
+     pub(crate) depth_size: [u32; 2],
+     pub(crate) history_depth: bool,
++    /// Optional screen-probe specular GI UAVs for [`Role::Resolve`].
++    pub(crate) spec_probes: Option<SpecProbeViews>,
+ }
+ 
+ /// For the line every ten seconds: what the stand-in for reflections did.
+@@ -2408,8 +2569,45 @@ pub(crate) fn after(list: &HostList, role: Role, views: &Views) -> bool {
+                         run(&h.trace, 10, 6, 1);
+                     }
+                 }
+-                run(perf.map_or(&pass.raise, |p| &p.raise), views.size[0].div_ceil(8), views.size[1].div_ceil(8), 1);
++                let spec_used = if constant == 0.0 && words[38] != 0 {
++                    if let (Some(sr), Some(sp)) = (&pass.spec_raise, views.spec_probes) {
++                        static SPEC_SAID: std::sync::Once = std::sync::Once::new();
++                        SPEC_SAID.call_once(|| {
++                            tracing::info!(
++                                cap = spec_probe_cap(),
++                                size = ?views.size,
++                                "screen-probe specular GI cap enabled (LARP_AMBIENT_SPEC_PROBE_CAP)"
++                            );
++                        });
++                        l.SetComputeRootSignature(&sr.root);
++                        l.SetComputeRoot32BitConstants(0, WORDS as u32, words.as_ptr().cast(), 0);
++                        l.SetComputeRootDescriptorTable(1, views.depth);
++                        l.SetComputeRootDescriptorTable(2, views.image);
++                        l.SetComputeRootUnorderedAccessView(3, pass.cells.GetGPUVirtualAddress());
++                        l.SetComputeRootUnorderedAccessView(4, pass.points.GetGPUVirtualAddress());
++                        l.SetComputeRootDescriptorTable(5, sp.spec_packed);
++                        l.SetComputeRootDescriptorTable(6, sp.spec_trans);
++                        l.SetComputeRootDescriptorTable(7, sp.spec_always);
++                        run(&sr.raise, views.size[0].div_ceil(8), views.size[1].div_ceil(8), 1);
++                        true
++                    } else {
++                        false
++                    }
++                } else {
++                    false
++                };
++                if !spec_used {
++                    run(perf.map_or(&pass.raise, |p| &p.raise), views.size[0].div_ceil(8), views.size[1].div_ceil(8), 1);
++                }
+                 if let Some(h) = hybrid {
++                    if spec_used {
++                        l.SetComputeRootSignature(&pass.root);
++                        l.SetComputeRoot32BitConstants(0, WORDS as u32, words.as_ptr().cast(), 0);
++                        l.SetComputeRootDescriptorTable(1, views.depth);
++                        l.SetComputeRootDescriptorTable(2, views.image);
++                        l.SetComputeRootUnorderedAccessView(3, pass.cells.GetGPUVirtualAddress());
++                        l.SetComputeRootUnorderedAccessView(4, pass.points.GetGPUVirtualAddress());
++                    }
+                     if words[17] != 0 {
+                         run(&h.snapshot, 40, 23, 1);
+                     } else {
+@@ -2446,10 +2644,14 @@ mod tests {
              ("PLACE\n#define COHERENT_GATHER", s!("place")),
              ("GATHER\n#define COHERENT_GATHER", s!("gather")),
              ("COMPACT_CELLS", s!("compact_cells")),
@@ -43,9 +323,42 @@ index eef7666..816878c 100644
 +            ("RAISE\n#define PROBE_Z_CACHE\n#define FAST_RESOLVE\n#define AO_TAPS 4", s!("raise")),
              ("RAISE\n#define PROBE_Z_CACHE\n#define FAST_RESOLVE\n#define AO_TAPS 6", s!("raise")),
              ("RAISE\n#define PROBE_Z_CACHE\n#define FAST_RESOLVE\n#define AO_TAPS 8", s!("raise")),
++            ("RAISE\n#define SPEC_PROBE_CAP\n#define SPEC_CAP_MUL 1.0", s!("raise")),
++            ("RAISE\n#define PROBE_Z_CACHE\n#define FAST_RESOLVE\n#define AO_TAPS 8\n#define SPEC_PROBE_CAP\n#define SPEC_CAP_MUL 1.0", s!("raise")),
              ("KEEP\n#define WORLD_CACHE", s!("keep")),
+             ("PLACE\n#define WORLD_CACHE\n#define COHERENT_GATHER", s!("place")),
+             ("WORLD_UPDATE", s!("world_update")),
+@@ -2568,6 +2770,28 @@ mod tests {
+     }
+ 
+ 
++    #[test]
++    fn spec_probe_cap_settings_and_view_validation() {
++        for off in ["", "0", "off", "false", "-1", "nan", "inf"] {
++            assert_eq!(parse_spec_probe_cap(off), 0.0, "{off}");
++        }
++        assert_eq!(parse_spec_probe_cap("1.0"), 1.0);
++        assert_eq!(parse_spec_probe_cap(" 0.85 "), 0.85);
++        assert_eq!(parse_spec_probe_cap("10.0"), 4.0);
++        for fmt in [42u32, 26u32] {
++            assert!(spec_output_view_valid(fmt, 3, fmt, 1104, 624, 1, 1, None));
++            assert!(!spec_output_view_valid(fmt, 4, fmt, 1104, 624, 1, 1, None));
++            assert!(!spec_output_view_valid(fmt, 3, fmt, 1104, 624, 2, 1, None));
++            assert!(!spec_output_view_valid(fmt, 3, 28, 1104, 624, 1, 1, None));
++            let mut v = [0u32; 10];
++            v[0] = fmt;
++            v[1] = 4;
++            assert!(spec_output_view_valid(fmt, 3, fmt, 1104, 624, 1, 1, Some(v)));
++            v[2] = 1;
++            assert!(!spec_output_view_valid(fmt, 3, fmt, 1104, 624, 1, 1, Some(v)));
++        }
++    }
++
+     #[test]
+     fn v100_ambient_pipeline_test() {
+         if host().is_none() {
 diff --git a/crates/larp-gpu/src/dlssfg.rs b/crates/larp-gpu/src/dlssfg.rs
-index 56e6253..ed0cb67 100644
+index 56e6253..a6cf5c9 100644
 --- a/crates/larp-gpu/src/dlssfg.rs
 +++ b/crates/larp-gpu/src/dlssfg.rs
 @@ -77,6 +77,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::{Acquire, Re
@@ -64,7 +377,76 @@ index 56e6253..ed0cb67 100644
  use windows::core::Interface;
  
  use crate::host::{Host, HostList, transition};
-@@ -1499,6 +1501,7 @@ struct Presenting {
+@@ -1434,14 +1436,32 @@ struct Cadence {
+     paired: bool,
+ }
+ 
++/// Opt-in relaxed frame-generation cadence (`LARP_FG_RELAXED_CADENCE=1`):
++/// on GPU-bound low-FPS cards (<30 real FPS), waiting on the FG fence pushes
++/// `elapsed` past `0.75 * interval` and causes `Cadence::permit` to drop every
++/// second generated frame (~1.5x ping-pong) after GPU generation already ran.
++/// With this switch set, resets only occur past 220 ms and GPU-bound paired
++/// frames up to `2 * interval` are permitted instead of discarded.
++fn fg_relaxed_cadence() -> bool {
++    static ON: OnceLock<bool> = OnceLock::new();
++    *ON.get_or_init(|| {
++        let on = std::env::var("LARP_FG_RELAXED_CADENCE").as_deref() == Ok("1");
++        if on {
++            tracing::info!("frame generation: relaxed low-FPS cadence enabled (LARP_FG_RELAXED_CADENCE=1)");
++        }
++        on
++    })
++}
++
+ impl Cadence {
+-    fn arrive(&mut self, now: Instant, focused: bool) -> Option<Duration> {
++    fn arrive_with(&mut self, now: Instant, focused: bool, relaxed: bool) -> Option<Duration> {
+         if !focused {
+             *self = Self::default();
+             return None;
+         }
+         let step = now.saturating_duration_since(self.arrival.replace(now)?);
+-        if step > Duration::from_millis(100) {
++        let max_step = if relaxed { Duration::from_millis(220) } else { Duration::from_millis(100) };
++        if step > max_step {
+             *self = Self { arrival: Some(now), ..Self::default() };
+             return None;
+         }
+@@ -1450,8 +1470,21 @@ impl Cadence {
+         Some(step)
+     }
+ 
+-    fn permit(&self, now: Instant, caught_up: bool) -> bool {
++    fn arrive(&mut self, now: Instant, focused: bool) -> Option<Duration> {
++        self.arrive_with(now, focused, fg_relaxed_cadence())
++    }
++
++    fn permit_with(&self, now: Instant, caught_up: bool, relaxed: bool) -> bool {
+         let Some(interval) = self.interval else { return false };
++        if relaxed {
++            let Some(kept) = self.kept else { return !caught_up };
++            let elapsed = now.saturating_duration_since(kept);
++            let min_gap = interval / 6;
++            if caught_up {
++                return elapsed >= min_gap;
++            }
++            return elapsed >= min_gap && (!self.paired || elapsed <= interval.saturating_mul(2));
++        }
+         if caught_up { return false; }
+         let Some(kept) = self.kept else { return true };
+         let elapsed = now.saturating_duration_since(kept);
+@@ -1461,6 +1494,10 @@ impl Cadence {
+         elapsed >= tolerance && (!self.paired || elapsed <= interval - tolerance)
+     }
+ 
++    fn permit(&self, now: Instant, caught_up: bool) -> bool {
++        self.permit_with(now, caught_up, fg_relaxed_cadence())
++    }
++
+     fn earliest_real(&self) -> Option<Instant> {
+         self.kept?.checked_add(self.interval? / 4)
+     }
+@@ -1499,6 +1536,7 @@ struct Presenting {
      /// The size and format of the swap chain's buffers.
      window: ([u32; 2], DXGI_FORMAT),
      fence: ID3D12Fence,
@@ -72,7 +454,7 @@ index 56e6253..ed0cb67 100644
      /// The value last signalled behind a list of ours.
      sent: u64,
      lists: Vec<OwnList>,
-@@ -1529,6 +1532,15 @@ struct Presenting {
+@@ -1529,6 +1567,15 @@ struct Presenting {
  // used by whoever holds the lock) and plain values.
  unsafe impl Send for Presenting {}
  
@@ -88,7 +470,7 @@ index 56e6253..ed0cb67 100644
  static PRESENTING: Mutex<Option<Presenting>> = Mutex::new(None);
  
  /// Told when [`Presenting::waiting`] gains a picture.
-@@ -1564,6 +1576,18 @@ fn frame_generation_backpressure_waits_only_at_capacity() {
+@@ -1564,6 +1611,34 @@ fn frame_generation_backpressure_waits_only_at_capacity() {
      assert_eq!(fg_wait_target([17, 23, 15, 16, 24, 20, 21, 18].into_iter(), 14), Some(15));
  }
  
@@ -100,6 +482,22 @@ index 56e6253..ed0cb67 100644
 +    assert_eq!(fg_wait_slice_ms(Duration::from_secs(10)), 100);
 +}
 +
++#[test]
++fn frame_generation_relaxed_cadence_allows_gpu_bound_pairs() {
++    let t0 = Instant::now();
++    let mut c = Cadence::default();
++    assert_eq!(c.arrive_with(t0, true, true), None);
++    assert_eq!(c.arrive_with(t0 + Duration::from_millis(50), true, true), Some(Duration::from_millis(50)));
++    c.kept = Some(t0 + Duration::from_millis(50));
++    c.paired = true;
++    // Strict mode drops at 45 ms (> 37.5 ms); relaxed mode permits GPU-bound 2x pacing.
++    let next_present = t0 + Duration::from_millis(95);
++    assert!(!c.permit_with(next_present, false, false));
++    assert!(c.permit_with(next_present, false, true));
++    // Low-FPS 140 ms step stays active in relaxed mode instead of resetting.
++    assert!(c.arrive_with(t0 + Duration::from_millis(190), true, true).is_some());
++}
++
 +fn fg_wait_slice_ms(remaining: Duration) -> u32 {
 +    remaining.as_millis().clamp(1, 100) as u32
 +}
@@ -107,7 +505,7 @@ index 56e6253..ed0cb67 100644
  impl Presenting {
      fn wait_value(&self, target: u64) {
          if self.completed() >= target {
-@@ -1571,13 +1595,31 @@ impl Presenting {
+@@ -1571,13 +1646,31 @@ impl Presenting {
          }
          let _noted = crate::stall::doing(crate::stall::Doing::FrameGenWait, target);
          let until = Instant::now() + Duration::from_secs(10);
@@ -142,7 +540,7 @@ index 56e6253..ed0cb67 100644
          }
      }
  
-@@ -1590,11 +1632,14 @@ impl Presenting {
+@@ -1590,11 +1683,14 @@ impl Presenting {
      fn new(owner: Generator, host: &Host, swap_chain: &IDXGISwapChain3, window: ([u32; 2], DXGI_FORMAT)) -> Option<Presenting> {
          // SAFETY: plain object creation.
          let fence = unsafe { host.device.CreateFence::<ID3D12Fence>(0, D3D12_FENCE_FLAG_NONE) }.ok()?;
@@ -157,6 +555,358 @@ index 56e6253..ed0cb67 100644
              sent: 0,
              lists: Vec::new(),
              pictures: None,
+diff --git a/crates/larp-gpu/src/draw.rs b/crates/larp-gpu/src/draw.rs
+index 4ddf832..df9efbf 100644
+--- a/crates/larp-gpu/src/draw.rs
++++ b/crates/larp-gpu/src/draw.rs
+@@ -9139,7 +9139,10 @@ impl State {
+     }
+ 
+     fn ambient(&self, list: &HostList, p: &HostPipeline, role: crate::ambient::Role) -> bool {
+-        use crate::ambient::{AIR, ALPHA, DEPTH, LIGHT, MISS_DEPTH, MISS_LIGHT, RADIANCE, Role, Views};
++        use crate::ambient::{
++            AIR, ALPHA, DEPTH, LIGHT, MISS_DEPTH, MISS_LIGHT, RADIANCE, Role, SPEC_ALWAYS, SPEC_PACKED,
++            SPEC_TRANS_PACKED, SpecProbeViews, Views,
++        };
+         use windows::Win32::Graphics::Dxgi::Common::{
+             DXGI_FORMAT_D24_UNORM_S8_UINT, DXGI_FORMAT_D32_FLOAT, DXGI_FORMAT_D32_FLOAT_S8X24_UINT,
+             DXGI_FORMAT_R24G8_TYPELESS, DXGI_FORMAT_R32_FLOAT, DXGI_FORMAT_R32_TYPELESS, DXGI_FORMAT_R32G8X24_TYPELESS,
+@@ -9157,7 +9160,33 @@ impl State {
+         else {
+             return false;
+         };
+-        let entry = |kind: ResourceType, (slot, offset): (u8, u32)| {
++        let resolve_table_handle = |slot: u8, offset: u32, table: u64, title_handle: u64| {
++            let slot_idx = (offset / 8) as usize;
++            let described = self.table_slots[1]
++                .get(usize::from(slot))
++                .filter(|s| s.table == table)
++                .map_or(Described::None, |s| s.described);
++            match described {
++                Described::Transient(_) => {
++                    let built = self.built_ref(true, At::Slot(slot));
++                    let index = *built.words.get(slot_idx)?;
++                    if index == host_heap.title_null() || index & 0x8000_0000 != 0 {
++                        return None;
++                    }
++                    Some(host_heap.gpu_handle(index))
++                }
++                Described::Persistent(i) => {
++                    let built = self.built_ref(true, At::Persistent(i));
++                    let index = *built.words.get(slot_idx)?;
++                    if index == host_heap.title_null() || index & 0x8000_0000 != 0 {
++                        return None;
++                    }
++                    Some(host_heap.gpu_handle(index))
++                }
++                Described::None => crate::descriptor::host_gpu_handle(title_handle, host_heap),
++            }
++        };
++        let entry_with_resource = |kind: ResourceType, (slot, offset): (u8, u32)| {
+             t.used.iter().find(|u| {
+                 u.kind == kind && u.root == RootType::Table && (u.slot, u.table_offset_dwords) == (slot, offset)
+             })?;
+@@ -9181,31 +9210,47 @@ impl State {
+                     return None;
+                 }
+             }
+-            let slot_idx = (offset / 8) as usize;
+-            let described = self.table_slots[1]
+-                .get(usize::from(slot))
+-                .filter(|s| s.table == table)
+-                .map_or(Described::None, |s| s.described);
+-            let handle = match described {
+-                Described::Transient(_) => {
+-                    let built = self.built_ref(true, At::Slot(slot));
+-                    let index = *built.words.get(slot_idx)?;
+-                    if index == host_heap.title_null() || index & 0x8000_0000 != 0 {
+-                        return None;
+-                    }
+-                    host_heap.gpu_handle(index)
+-                }
+-                Described::Persistent(i) => {
+-                    let built = self.built_ref(true, At::Persistent(i));
+-                    let index = *built.words.get(slot_idx)?;
+-                    if index == host_heap.title_null() || index & 0x8000_0000 != 0 {
+-                        return None;
+-                    }
+-                    host_heap.gpu_handle(index)
+-                }
+-                Described::None => crate::descriptor::host_gpu_handle(title_handle, host_heap)?,
++            let handle = resolve_table_handle(slot, offset, table, title_handle)?;
++            Some((resource, desc, handle))
++        };
++        let entry = |kind: ResourceType, at: (u8, u32)| {
++            entry_with_resource(kind, at).map(|(_, desc, handle)| (desc, handle))
++        };
++        let spec_uav = |(slot, offset): (u8, u32), expected_fmt: u32, width: u64, height: u32| {
++            t.used.iter().find(|u| {
++                u.kind == ResourceType::Uav
++                    && u.root == RootType::Table
++                    && (u.slot, u.table_offset_dwords) == (slot, offset)
++            })?;
++            let Some(&Root::Table(table)) = self.roots_ref(true).get(usize::from(slot)) else {
++                return None;
+             };
+-            Some((desc, handle))
++            let title_handle = table + u64::from(offset) * 4;
++            let view = crate::descriptor::view(title_handle)?;
++            let view = crate::descriptor::host::placed_texture(&view).unwrap_or(view);
++            let View::Unordered(resource, 0, words) = view else {
++                return None;
++            };
++            let host = crate::resource::host_resource(resource as This)?;
++            // SAFETY: a live resource.
++            let desc = unsafe { host.GetDesc() };
++            if desc.Width != width || desc.Height != height {
++                return None;
++            }
++            if !crate::ambient::spec_output_view_valid(
++                expected_fmt,
++                desc.Dimension.0 as u32,
++                desc.Format.0 as u32,
++                desc.Width,
++                desc.Height,
++                desc.DepthOrArraySize,
++                desc.SampleDesc.Count,
++                words,
++            ) {
++                return None;
++            }
++            let handle = resolve_table_handle(slot, offset, table, title_handle)?;
++            Some((resource, handle))
+         };
+         let stencil_view = |view: Option<View>| -> bool {
+             let view = view.map(|v| crate::descriptor::host::placed_texture(&v).unwrap_or(v));
+@@ -9241,7 +9286,7 @@ impl State {
+             Role::Alpha => ALPHA,
+             Role::Miss => MISS_LIGHT,
+         };
+-        let Some((of, image)) = entry(ResourceType::Uav, at) else {
++        let Some((image_resource, of, image)) = entry_with_resource(ResourceType::Uav, at) else {
+             if role == Role::Miss {
+                 static SAID: std::sync::Once = std::sync::Once::new();
+                 SAID.call_once(|| tracing::warn!(pipeline = %p.name, "ambient reflection miss output UAV was not found; original sky may remain"));
+@@ -9268,6 +9313,7 @@ impl State {
+                 slices: 1,
+                 depth_size: [of.Width as u32, of.Height],
+                 history_depth: false,
++                spec_probes: None,
+             });
+         }
+         let depth = match role {
+@@ -9304,11 +9350,13 @@ impl State {
+                         return crate::ambient::reflection_fill(list, &Views {
+                             image, depth: handle, size: [of.Width as u32, of.Height], slices: 1,
+                             depth_size: [desc.Width as u32, desc.Height], history_depth: false,
++                            spec_probes: None,
+                         }, true);
+                     }
+                     return crate::ambient::without_depth(list, &Views {
+                         image, depth: image, size: [of.Width as u32, of.Height], slices: 1,
+                         depth_size: [of.Width as u32, of.Height], history_depth: false,
++                        spec_probes: None,
+                     });
+                 }
+                 let found = usual.or_else(|| {
+@@ -9327,6 +9375,7 @@ impl State {
+                         slices: 1,
+                         depth_size: [of.Width as u32, of.Height],
+                         history_depth: false,
++                        spec_probes: None,
+                     });
+                 }
+                 found
+@@ -9337,6 +9386,30 @@ impl State {
+             return role == Role::Resolve
+                 && crate::ambient::resolve_without_depth(list, image, [of.Width as u32, of.Height]);
+         };
++        let spec_probes = if role == Role::Resolve && crate::ambient::spec_probe_cap_on() {
++            let p = spec_uav(SPEC_PACKED, DXGI_FORMAT_R32_UINT.0 as u32, of.Width, of.Height);
++            let tr = spec_uav(SPEC_TRANS_PACKED, DXGI_FORMAT_R32_UINT.0 as u32, of.Width, of.Height);
++            let al = spec_uav(SPEC_ALWAYS, DXGI_FORMAT_R11G11B10_FLOAT.0 as u32, of.Width, of.Height);
++            match (p, tr, al) {
++                (Some((rp, hp)), Some((rt, ht)), Some((ra, ha)))
++                    if rp != image_resource
++                        && rt != image_resource
++                        && ra != image_resource
++                        && rp != rt
++                        && rp != ra
++                        && rt != ra =>
++                {
++                    Some(SpecProbeViews {
++                        spec_packed: hp,
++                        spec_trans: ht,
++                        spec_always: ha,
++                    })
++                }
++                _ => None,
++            }
++        } else {
++            None
++        };
+         crate::ambient::after(list, role, &Views {
+             image,
+             depth,
+@@ -9348,6 +9421,7 @@ impl State {
+                 && (seen.Width, seen.Height) == (of.Width, of.Height)
+                 && seen.SampleDesc.Count == 1 && of.SampleDesc.Count == 1
+                 && seen.DepthOrArraySize == 1 && of.DepthOrArraySize == 1,
++            spec_probes,
+         })
+     }
+ 
+diff --git a/crates/larp-gpu/src/shader_replace.rs b/crates/larp-gpu/src/shader_replace.rs
+index ef128f2..699c8f5 100644
+--- a/crates/larp-gpu/src/shader_replace.rs
++++ b/crates/larp-gpu/src/shader_replace.rs
+@@ -219,12 +219,20 @@ struct File {
+     /// Its `.interface` file, for a program that does not translate.
+     interface: Option<Interface>,
+     requires_ray: bool,
++    no_ray_only: bool,
+     wide: Option<Box<File>>,
+     no_ray: Option<Box<File>>,
+     no_ray_wide: Option<Box<File>>,
+     no_ray64: [Option<Box<File>>; 2],
+ }
+ 
++fn no_ray_extra_enabled() -> bool {
++    std::env::var("VODKA_RX_NO_RAY_EXTRA")
++        .ok()
++        .map(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "off"))
++        .unwrap_or(true)
++}
++
+ impl File {
+     /// Older updaters copied the DXIL but skipped promotion declarations. Check
+     /// each register before selecting a replacement or hashing it into the manifest.
+@@ -432,13 +440,20 @@ fn file(hash: &str, stage: &str) -> Option<&'static File> {
+     let base = files().active((ReplacementHash::parse(hash)?, stage), crate::host::shadow_od())?;
+     let miss = larp_shader::emit::sites::missed();
+     let wide = larp_shader::emit::view_heap_limit() == 2_097_151;
+-    let file = match (miss && (base.requires_ray || !base.views.is_empty() || base.heap), wide) {
+-        (true, _) if larp_shader::emit::host_wave64_only() && base.no_ray64[wide as usize].is_some() =>
+-            base.no_ray64[wide as usize].as_deref()?,
+-        (true, true) => base.no_ray_wide.as_deref()?,
+-        (true, false) => base.no_ray.as_deref()?,
+-        (false, true) => base.wide.as_deref()?,
+-        (false, false) => base,
++    let file = if base.no_ray_only {
++        if !miss || !no_ray_extra_enabled() {
++            return None;
++        }
++        if wide { base.no_ray_wide.as_deref()? } else { base.no_ray.as_deref()? }
++    } else {
++        match (miss && (base.requires_ray || !base.views.is_empty() || base.heap), wide) {
++            (true, _) if larp_shader::emit::host_wave64_only() && base.no_ray64[wide as usize].is_some() =>
++                base.no_ray64[wide as usize].as_deref()?,
++            (true, true) => base.no_ray_wide.as_deref()?,
++            (true, false) => base.no_ray.as_deref()?,
++            (false, true) => base.wide.as_deref()?,
++            (false, false) => base,
++        }
+     };
+     compatible_wave(file).then_some(file)
+ }
+@@ -609,6 +624,9 @@ impl Replacements {
+     /// must agree. A missing or refused sidecar never falls back to -O3.
+     fn active(&self, key: ReplacementKey, use_od: bool) -> Option<&File> {
+         let base = self.files.get(&key)?;
++        if base.no_ray_only && (!larp_shader::emit::sites::missed() || !no_ray_extra_enabled()) {
++            return None;
++        }
+         if base.uses_promoted_bindings() && !larp_shader::emit::promote_bindings_enabled() {
+             return None;
+         }
+@@ -1001,6 +1019,62 @@ fn read(dir: &Path, bundled: bool) -> Result<Replacements, String> {
+         file.no_ray = load_variant(&dir.join("no-ray").join(&name), file, true, &mut refused).map(Box::new);
+         file.no_ray_wide = load_variant(&dir.join("no-ray/heap-2097152").join(&name), file, true, &mut refused).map(Box::new);
+     }
++    let no_ray_dir = dir.join("no-ray");
++    if let Ok(entries) = std::fs::read_dir(&no_ray_dir) {
++        let mut extra_paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).filter(|p| p.is_file()).collect();
++        extra_paths.sort();
++        for path in extra_paths {
++            let Some(name) = path.file_name().and_then(|n| n.to_str()) else { continue };
++            if retired(name) { continue; }
++            let Some((hash, stage, _)) = key(name, ".dxil") else { continue };
++            let k = (hash, stage);
++            if files.contains_key(&k) { continue; }
++            match load_file(&path, bundled) {
++                Ok((_, mut variant))
++                    if !variant.requires_ray
++                        && Container::parse(&variant.bytes)
++                            .ok()
++                            .and_then(|c| c.part(FourCC::SFI0).map(|p| p.data.len() == 8))
++                            .unwrap_or(false) =>
++                {
++                    let wide_path = no_ray_dir.join("heap-2097152").join(name);
++                    let no_ray_wide = load_variant(&wide_path, &variant, true, &mut refused).map(Box::new);
++                    variant.no_ray_only = true;
++                    let wrapper = File {
++                        path: variant.path.clone(),
++                        bytes: Vec::new(),
++                        digest_set: variant.digest_set,
++                        bindings: Vec::new(),
++                        fixed_wave: variant.fixed_wave,
++                        views: Vec::new(),
++                        heap: false,
++                        cbvs: Vec::new(),
++                        srvs: Vec::new(),
++                        srv_shift_dword: None,
++                        tsrvs: Vec::new(),
++                        tsrv_shift_dword: None,
++                        tuavs: Vec::new(),
++                        interface: None,
++                        requires_ray: false,
++                        no_ray_only: true,
++                        wide: None,
++                        no_ray: Some(Box::new(variant)),
++                        no_ray_wide,
++                        no_ray64: [None, None],
++                    };
++                    files.insert(k, wrapper);
++                }
++                Ok(_) => {
++                    refused += 1;
++                    tracing::warn!(file = %path.display(), "standalone no-ray replacement still uses ray queries");
++                }
++                Err(why) => {
++                    refused += 1;
++                    tracing::warn!(file = %path.display(), "standalone no-ray replacement refused: {why}");
++                }
++            }
++        }
++    }
+     REFUSED.fetch_add(refused, Relaxed);
+     tracing::info!(
+         folder = %dir.display(),
+@@ -1433,6 +1507,7 @@ fn load_file(path: &Path, bundled: bool) -> Result<(ReplacementKey, File), Strin
+         tuavs: Vec::new(),
+         interface: None,
+         requires_ray,
++        no_ray_only: false,
+         wide: None,
+         no_ray: None,
+         no_ray_wide: None, no_ray64: [None, None],
+@@ -2094,7 +2169,7 @@ mod tests {
+                 .join(format!("missing-shadow-{}", std::process::id()))
+                 .join("191ecaed66eea3b1.compute.dxil"),
+             bytes: vec![byte],
+-            fixed_wave: None, requires_ray: false, wide: None, no_ray: None, no_ray_wide: None, no_ray64: [None, None],
++            fixed_wave: None, requires_ray: false, no_ray_only: false, wide: None, no_ray: None, no_ray_wide: None, no_ray64: [None, None],
+             digest_set: false,
+             bindings: vec![],
+             views: vec![],
+@@ -2342,6 +2417,7 @@ mod tests {
+             bindings: Vec::new(),
+             fixed_wave: None,
+             requires_ray: false,
++            no_ray_only: false,
+             wide: None,
+             no_ray: None,
+             no_ray_wide: None, no_ray64: [None, None],
 diff --git a/crates/larp-hle/src/modules/dstorage.rs b/crates/larp-hle/src/modules/dstorage.rs
 index a442ed3..d246497 100644
 --- a/crates/larp-hle/src/modules/dstorage.rs

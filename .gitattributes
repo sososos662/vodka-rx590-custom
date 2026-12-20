@@ -1,2 +1,2 @@
 *.patch text eol=lf
-*.yml text eol=lf
+*.hlsl text eol=lf

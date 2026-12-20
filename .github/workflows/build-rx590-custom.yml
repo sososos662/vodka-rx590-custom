@@ -16,7 +16,7 @@ jobs:
       - name: Checkout patch repo
         uses: actions/checkout@v4
 
-      - name: Assemble Vodka 0.8.1 + Legacy vodka-dev (aaa0446) + RX 590 HDD patches
+      - name: Assemble Vodka 0.8.1 + Legacy vodka-dev (aaa0446) + RX 590 V2 Deep Mod
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -35,6 +35,10 @@ jobs:
           python legacy/tools/prepare-vodka081.py --vodka vodka-base --out vodka-candidate --ledger candidate081.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+          # Copy 7 Wave64-adapted optimized GPU replacement shaders (14 HLSL variants)
+          Copy-Item -Path "extra-shaders\shaders\*" -Destination "vodka-candidate\shaders\" -Recurse -Force
+          Write-Host "Copied 14 Wave64-adapted optimized HLSL replacement shaders!"
+
           python -c "p='rx590-hdd-deep-mod.patch'; b=open(p,'rb').read().replace(b'\r\n',b'\n'); open(p,'wb').write(b)"
           Push-Location vodka-candidate
           try {
@@ -47,7 +51,7 @@ jobs:
           } finally {
             Pop-Location
           }
-          Write-Host "Applied rx590-hdd-deep-mod.patch cleanly!"
+          Write-Host "Applied rx590-hdd-deep-mod.patch (V2) cleanly!"
 
       - name: Fetch FidelityFX SDK headers
         working-directory: vodka-candidate
@@ -70,6 +74,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-gpu --lib ambient::tests::the_passes_compile
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib ambient::tests::spec_probe_cap_settings_and_view_validation
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib shader_replace::wave64_rejects_fixed_32_but_accepts_native_variants
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-hle --lib dstorage::store::tests::
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -90,7 +98,7 @@ jobs:
           pnpm run build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Build release vodka.exe + Wave64 shader-replace + matching vodka-launcher.exe
+      - name: Build Fat-LTO release vodka.exe + Wave64 shader-replace + matching vodka-launcher.exe
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -101,6 +109,8 @@ jobs:
 
           Push-Location vodka-candidate
           try {
+            $env:CARGO_PROFILE_RELEASE_LTO = 'fat'
+            $env:CARGO_PROFILE_RELEASE_CODEGEN_UNITS = '1'
             cargo build --locked --release -p larp
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -112,6 +122,7 @@ jobs:
             $digest | Set-Content -Encoding ascii ../SHADER-PACK-SHA256.txt
             Write-Host "VODKA_SHADER_PACK_SHA256=$digest"
 
+            Remove-Item Env:CARGO_PROFILE_RELEASE_LTO, Env:CARGO_PROFILE_RELEASE_CODEGEN_UNITS -ErrorAction SilentlyContinue
             Set-Location launcher/src-tauri
             cargo build --locked --release
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -136,8 +147,8 @@ jobs:
 
           Write-Host "=== Staged files ==="
           Get-ChildItem stage | Select-Object Name, Length
-          Write-Host "=== Wave64 no-ray64 shaders staged ==="
-          Get-ChildItem stage/shader-replace -Recurse -Filter "*dxil" | Measure-Object | Select-Object Count
+          Write-Host "=== Total compiled DXIL shaders staged ==="
+          Get-ChildItem stage/shader-replace -Recurse -Filter "*.dxil" | Measure-Object | Select-Object Count
 
       - name: Upload vodka-rx590-custom-win64 artifact
         uses: actions/upload-artifact@v4
