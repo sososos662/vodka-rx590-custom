@@ -756,6 +756,227 @@ index 4ddf832..df9efbf 100644
          })
      }
  
+diff --git a/crates/larp-gpu/src/pipeline.rs b/crates/larp-gpu/src/pipeline.rs
+index f169c01..bd7397a 100644
+--- a/crates/larp-gpu/src/pipeline.rs
++++ b/crates/larp-gpu/src/pipeline.rs
+@@ -116,6 +116,7 @@ pub(crate) struct Shader {
+     /// Builds or consumes data in the title's culling chain.
+     cull: bool,
+     ambient_role: OnceLock<Option<crate::ambient::Role>>,
++    skip_name: OnceLock<bool>,
+     container: Vec<u8>,
+     /// Cached [`Shader::is_builder_spilled`] result (#1700).
+     builder_spilled: OnceLock<bool>,
+@@ -365,6 +366,7 @@ fn shared_shader(stage: &'static str, full: blake3::Hash, bytes: Cow<'_, [u8]>)
+                 hash: full.to_hex()[..16].to_owned(),
+                 cull: crate::cullfirst::on() && crate::cullfirst::of_container(stage, &bytes),
+                 ambient_role: OnceLock::new(),
++                skip_name: OnceLock::new(),
+                 container: bytes.into_owned(),
+                 builder_spilled: OnceLock::new(),
+                 translated: OnceLock::new(),
+@@ -897,6 +899,7 @@ pub(crate) fn quad_mask_stage(first: &Shader, fallback: bool) -> Option<Arc<Shad
+         hash: format!("{}-quad-mask", first.hash),
+         cull: false,
+         ambient_role: OnceLock::new(),
++        skip_name: OnceLock::new(),
+         container: Vec::new(),
+         builder_spilled: OnceLock::new(),
+         translated,
+@@ -1261,24 +1264,86 @@ fn parse_skip_hashes(value: &str) -> Vec<String> {
+         .collect()
+ }
+ 
++/// Parses opt-in pipeline name skip patterns for Polaris/low-end GPUs:
++/// - `LARP_FOG_LOCAL_LIGHTS=0` skips `CS_GatherRaymarchedLocalLightsClassified`
++///   (faint lamp glow in volumetric fog; saves ~4.3 ms on RX 5700 XT / ~7-10 ms on RX 590).
++/// - `VODKA_RX_SKIP_NAMES=<pat1>,<pat2>` skips any non-cull pipeline whose container
++///   contains one of the comma-separated ASCII name substrings.
++fn parse_skip_names(fog_local_lights: Option<&str>, extra: Option<&str>) -> Vec<String> {
++    let mut names = Vec::new();
++    if fog_local_lights.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false")) {
++        names.push("CS_GatherRaymarchedLocalLightsClassified".to_owned());
++    }
++    if let Some(raw) = extra {
++        for token in raw.split(',') {
++            let pat = token.trim();
++            if pat.len() >= 4 && !names.iter().any(|existing| existing == pat) {
++                names.push(pat.to_owned());
++            }
++        }
++    }
++    names
++}
++
++fn container_matches_skip_name<'a>(container: &[u8], names: &'a [String]) -> Option<&'a str> {
++    names
++        .iter()
++        .find(|pat| {
++            let bytes = pat.as_bytes();
++            !bytes.is_empty() && container.windows(bytes.len()).any(|w| w == bytes)
++        })
++        .map(String::as_str)
++}
++
++fn find_skipped_by_name<'a>(shaders: &'a [Arc<Shader>], names: &[String]) -> Option<&'a str> {
++    if names.is_empty() || shaders.iter().any(|shader| shader.cull) {
++        return None;
++    }
++    shaders
++        .iter()
++        .find(|shader| {
++            *shader.skip_name.get_or_init(|| {
++                if let Some(pattern) = container_matches_skip_name(&shader.container, names) {
++                    tracing::info!(
++                        hash = %shader.hash,
++                        stage = shader.stage,
++                        pattern,
++                        "skipping pipeline by name (LARP_FOG_LOCAL_LIGHTS / VODKA_RX_SKIP_NAMES)"
++                    );
++                    true
++                } else {
++                    false
++                }
++            })
++        })
++        .map(|shader| shader.hash.as_str())
++}
++
+ #[inline(always)]
+ fn skipped_shader(shaders: &[Arc<Shader>]) -> Option<&str> {
+     static HAS_SKIPPED_SHADERS: AtomicU8 = AtomicU8::new(0);
+-    static HASHES: OnceLock<Vec<String>> = OnceLock::new();
++    static CONFIG: OnceLock<(Vec<String>, Vec<String>)> = OnceLock::new();
+     // This byte only answers "empty". The cell still synchronizes all
+-    // accesses to the actual hashes, including racing first lookups.
++    // accesses to the actual filters, including racing first lookups.
+     if HAS_SKIPPED_SHADERS.load(Ordering::Relaxed) == 1 {
+         return None;
+     }
+-    let hashes = HASHES.get_or_init(|| {
++    let (hashes, names) = CONFIG.get_or_init(|| {
+         let value = std::env::var("LARP_SKIP_PIPELINES").unwrap_or_default();
+         let hashes = parse_skip_hashes(&value);
++        let names = parse_skip_names(
++            std::env::var("LARP_FOG_LOCAL_LIGHTS").ok().as_deref(),
++            std::env::var("VODKA_RX_SKIP_NAMES").ok().as_deref(),
++        );
+         if hot_flags_cache() {
+-            HAS_SKIPPED_SHADERS.store(if hashes.is_empty() { 1 } else { 2 }, Ordering::Relaxed);
++            HAS_SKIPPED_SHADERS.store(
++                if hashes.is_empty() && names.is_empty() { 1 } else { 2 },
++                Ordering::Relaxed,
++            );
+         }
+-        hashes
++        (hashes, names)
+     });
+-    find_skipped(shaders, hashes)
++    find_skipped(shaders, hashes).or_else(|| find_skipped_by_name(shaders, names))
+ }
+ 
+ fn find_skipped<'a>(shaders: &'a [Arc<Shader>], hashes: &[String]) -> Option<&'a str> {
+@@ -1922,7 +1987,7 @@ mod shed_tests {
+         let _ = translated.set(normal);
+         let quad_lock = OnceLock::new();
+         let _ = quad_lock.set(quad);
+-        Shader { stage, hash: "0123456789abcdef".to_owned(), cull: false, container: container.to_vec(), builder_spilled: OnceLock::new(), ambient_role: OnceLock::new(), translated, compile_started: Default::default(), unreplaced: OnceLock::new(), quad: quad_lock }
++        Shader { stage, hash: "0123456789abcdef".to_owned(), cull: false, container: container.to_vec(), builder_spilled: OnceLock::new(), ambient_role: OnceLock::new(), skip_name: OnceLock::new(), translated, compile_started: Default::default(), unreplaced: OnceLock::new(), quad: quad_lock }
+     }
+     static DXIL_FIXTURES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+ 
+@@ -2092,6 +2157,7 @@ mod ambient_hook_tests {
+                 hash: String::new(),
+                 cull: false,
+                 ambient_role: OnceLock::new(),
++                skip_name: OnceLock::new(),
+                 compile_started: Default::default(),
+                 container: name.to_vec(),
+                 builder_spilled: OnceLock::new(),
+@@ -2103,4 +2169,33 @@ mod ambient_hook_tests {
+             assert_eq!(shader.ambient_role(), expected);
+         }
+     }
++
++    #[test]
++    fn fog_local_lights_and_skip_names_respect_cull_and_match_containers() {
++        assert!(parse_skip_names(None, None).is_empty());
++        assert!(parse_skip_names(Some("1"), None).is_empty());
++        let names = parse_skip_names(Some("0"), Some("CS_ExtraPass, xx"));
++        assert_eq!(names, vec!["CS_GatherRaymarchedLocalLightsClassified", "CS_ExtraPass"]);
++        let mk = |hash: &str, cull: bool, blob: &[u8]| {
++            Arc::new(Shader {
++                stage: "compute",
++                hash: hash.to_owned(),
++                cull,
++                ambient_role: OnceLock::new(),
++                skip_name: OnceLock::new(),
++                container: blob.to_vec(),
++                builder_spilled: OnceLock::new(),
++                compile_started: Default::default(),
++                translated: OnceLock::new(),
++                unreplaced: OnceLock::new(),
++                quad: OnceLock::new(),
++            })
++        };
++        let fog = mk("1111222233334444", false, b"hdr_CS_GatherRaymarchedLocalLightsClassified_3_Wrapped");
++        let cull_fog = mk("5555666677778888", true, b"CS_GatherRaymarchedLocalLightsClassified_3_Wrapped");
++        let other = mk("9999aaaabbbbcccc", false, b"CS_OrdinaryPass_Wrapped");
++        assert_eq!(find_skipped_by_name(&[fog], &names), Some("1111222233334444"));
++        assert_eq!(find_skipped_by_name(&[cull_fog], &names), None);
++        assert_eq!(find_skipped_by_name(&[other], &names), None);
++    }
+ }
+diff --git a/crates/larp-gpu/src/pipeline/host.rs b/crates/larp-gpu/src/pipeline/host.rs
+index d1ea540..71f8a85 100644
+--- a/crates/larp-gpu/src/pipeline/host.rs
++++ b/crates/larp-gpu/src/pipeline/host.rs
+@@ -3591,6 +3591,7 @@ mod tests {
+             stage,
+             hash: hash.to_owned(),
+             ambient_role: OnceLock::new(),
++            skip_name: OnceLock::new(),
+             cull: false,
+             container: Vec::new(),
+             builder_spilled: OnceLock::new(),
+diff --git a/crates/larp-gpu/src/pipeline/make.rs b/crates/larp-gpu/src/pipeline/make.rs
+index 5c7372f..cb0e8eb 100644
+--- a/crates/larp-gpu/src/pipeline/make.rs
++++ b/crates/larp-gpu/src/pipeline/make.rs
+@@ -4839,6 +4839,7 @@ mod tests {
+             stage,
+             hash: hash.to_owned(),
+             ambient_role: OnceLock::new(),
++            skip_name: OnceLock::new(),
+             cull: false,
+             container: Vec::new(),
+             builder_spilled: OnceLock::new(),
+diff --git a/crates/larp-gpu/src/pipeline/manifest.rs b/crates/larp-gpu/src/pipeline/manifest.rs
+index be21021..9b5145d 100644
+--- a/crates/larp-gpu/src/pipeline/manifest.rs
++++ b/crates/larp-gpu/src/pipeline/manifest.rs
+@@ -365,6 +365,20 @@ const RUNTIME_ONLY: &[&str] = &[
+     "LARP_RT_COMPACT_PREBUILT",
+     "LARP_RT_COMPACT_MOST",
+     "LARP_RT_SLAB_HEAPS",
++    // RX 590 Polaris V2/V3 runtime-only switches (do not alter translated shader blobs).
++    "LARP_AMBIENT_SPEC_PROBE_CAP",
++    "LARP_AMBIENT_CHROMA_SCRUB",
++    "LARP_AMBIENT_STABLE",
++    "LARP_AMBIENT_FAST_RESOLVE",
++    "LARP_AMBIENT_PROBE_GRID",
++    "LARP_AMBIENT_AO_TAPS",
++    "LARP_AMBIENT_AIR_ROOM",
++    "LARP_AMBIENT_COHERENT_GATHER",
++    "LARP_FG_RELAXED_CADENCE",
++    "LARP_FOG_LOCAL_LIGHTS",
++    "LARP_SKIP_SHADOW_MESH",
++    "LARP_SKIP_PIPELINES",
++    "VODKA_RX_SKIP_NAMES",
+ ];
+ /// Nor do those with these prefixes.
+ const RUNTIME_ONLY_PREFIXES: [&str; 3] = ["LARP_PRELOAD_", "LARP_LOG_", "LARP_FRAME_WARP"];
 diff --git a/crates/larp-gpu/src/shader_replace.rs b/crates/larp-gpu/src/shader_replace.rs
 index ef128f2..699c8f5 100644
 --- a/crates/larp-gpu/src/shader_replace.rs

@@ -16,7 +16,7 @@ jobs:
       - name: Checkout patch repo
         uses: actions/checkout@v4
 
-      - name: Assemble Vodka 0.8.1 + Legacy vodka-dev (aaa0446) + RX 590 V2 Deep Mod
+      - name: Assemble Vodka 0.8.1 + Legacy vodka-dev (aaa0446) + RX 590 V3 Polaris Turbo Mod
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -35,9 +35,9 @@ jobs:
           python legacy/tools/prepare-vodka081.py --vodka vodka-base --out vodka-candidate --ledger candidate081.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          # Copy 7 Wave64-adapted optimized GPU replacement shaders (14 HLSL variants)
+          # Copy 14 Wave64-adapted optimized GPU replacement shaders (28 HLSL variants + 16 PBR headers)
           Copy-Item -Path "extra-shaders\shaders\*" -Destination "vodka-candidate\shaders\" -Recurse -Force
-          Write-Host "Copied 14 Wave64-adapted optimized HLSL replacement shaders!"
+          Write-Host "Copied 14 Wave64-adapted optimized GPU shaders (28 HLSL + 16 HLSLI)!"
 
           python -c "p='rx590-hdd-deep-mod.patch'; b=open(p,'rb').read().replace(b'\r\n',b'\n'); open(p,'wb').write(b)"
           Push-Location vodka-candidate
@@ -51,7 +51,7 @@ jobs:
           } finally {
             Pop-Location
           }
-          Write-Host "Applied rx590-hdd-deep-mod.patch (V2) cleanly!"
+          Write-Host "Applied rx590-hdd-deep-mod.patch (V3) cleanly!"
 
       - name: Fetch FidelityFX SDK headers
         working-directory: vodka-candidate
@@ -77,6 +77,10 @@ jobs:
           cargo test --locked -p larp-gpu --lib ambient::tests::spec_probe_cap_settings_and_view_validation
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-gpu --lib shader_replace::wave64_rejects_fixed_32_but_accepts_native_variants
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib pipeline::ambient_hook_tests::fog_local_lights_and_skip_names_respect_cull_and_match_containers
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib pipeline::manifest::tests::runtime_knobs_never_name_a_description_input
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-hle --lib dstorage::store::tests::
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
