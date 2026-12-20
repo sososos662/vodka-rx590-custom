@@ -1,5 +1,5 @@
 diff --git a/crates/larp-gpu/src/ambient.rs b/crates/larp-gpu/src/ambient.rs
-index 512ce4d..979b8f3 100644
+index 512ce4d..435f336 100644
 --- a/crates/larp-gpu/src/ambient.rs
 +++ b/crates/larp-gpu/src/ambient.rs
 @@ -116,6 +116,25 @@ pub(crate) fn output_view_valid(role: Role, dimension: u32, format: u32, width:
@@ -119,7 +119,7 @@ index 512ce4d..979b8f3 100644
  [numthreads(8, 8, 1)]
  void raise(uint3 at : SV_DispatchThreadID) {
      float2 size = float2(width, height);
-@@ -1572,6 +1648,31 @@ void raise(uint3 at : SV_DispatchThreadID) {
+@@ -1572,6 +1648,37 @@ void raise(uint3 at : SV_DispatchThreadID) {
      // Never under `least` times the estimate (1 without rays; the band's with them).
      float3 now = max(was, found * least);
      light[p] = pack(now);
@@ -134,12 +134,18 @@ index 512ce4d..979b8f3 100644
 +        uint sp2 = spec_packed[p];
 +        if (sp2 != 0u) {
 +            float3 s = unpack(sp2);
-+            if (any(s > scap)) spec_packed[p] = pack(min(s, scap));
++            if (!finite3(s) || any(s > scap)) {
++                float3 c = finite3(s) ? max(s, 0.0) : 0.0;
++                spec_packed[p] = pack(min(c, scap));
++            }
 +        }
 +        uint spt = spec_trans[p];
 +        if (spt != 0u) {
 +            float3 s = unpack(spt);
-+            if (any(s > scap)) spec_trans[p] = pack(min(s, scap));
++            if (!finite3(s) || any(s > scap)) {
++                float3 c = finite3(s) ? max(s, 0.0) : 0.0;
++                spec_trans[p] = pack(min(c, scap));
++            }
 +        }
 +        float3 sa = spec_always[p];
 +        if (!finite3(sa) || any(sa > scap)) {
@@ -151,7 +157,7 @@ index 512ce4d..979b8f3 100644
      if (once > 0.0) {
          // At the places the next keep reads, the share of the light that is
          // the title's own.
-@@ -1641,6 +1742,11 @@ struct PerfPass {
+@@ -1641,6 +1748,11 @@ struct PerfPass {
      probes: u32,
  }
  
@@ -163,7 +169,7 @@ index 512ce4d..979b8f3 100644
  struct WorldPass {
      keep: ID3D12PipelineState,
      place: ID3D12PipelineState,
-@@ -1665,6 +1771,7 @@ struct Pass {
+@@ -1665,6 +1777,7 @@ struct Pass {
      hybrid: Option<HybridPass>,
      world: Option<WorldPass>,
      raise: ID3D12PipelineState,
@@ -171,7 +177,7 @@ index 512ce4d..979b8f3 100644
      raise_without_depth: Option<ID3D12PipelineState>,
      air: ID3D12PipelineState,
      reflect: Option<ID3D12PipelineState>,
-@@ -1725,12 +1832,14 @@ fn make(device: &ID3D12Device, buffer: impl Fn(u64) -> Option<ID3D12Resource>) -
+@@ -1725,12 +1838,14 @@ fn make(device: &ID3D12Device, buffer: impl Fn(u64) -> Option<ID3D12Resource>) -
          (pipeline("PLACE", s!("place"))?, pipeline("GATHER", s!("gather"))?, None)
      };
      let probes = match std::env::var("LARP_AMBIENT_PROBE_GRID").as_deref() {
@@ -186,7 +192,7 @@ index 512ce4d..979b8f3 100644
          Ok("6") => 6,
          Ok("8") => 8,
          _ => 12,
-@@ -1768,6 +1877,46 @@ fn make(device: &ID3D12Device, buffer: impl Fn(u64) -> Option<ID3D12Resource>) -
+@@ -1768,6 +1883,46 @@ fn make(device: &ID3D12Device, buffer: impl Fn(u64) -> Option<ID3D12Resource>) -
          })
      })().inspect_err(|e| tracing::warn!(error = %e, "no history-aware diffuse light; keeping the spatial estimate")).ok() } else { None };
      let raise = pipeline("RAISE", s!("raise"))?;
@@ -233,7 +239,7 @@ index 512ce4d..979b8f3 100644
      let raise_without_depth = if larp_shader::emit::host_is_amd() && larp_shader::emit::mesh_emulation() && !crate::rt::on() {
          pipeline("RAISE", s!("raise_without_depth"))
              .inspect_err(|error| tracing::warn!(%error, "depth-free diffuse recovery unavailable"))
-@@ -1794,6 +1943,7 @@ fn make(device: &ID3D12Device, buffer: impl Fn(u64) -> Option<ID3D12Resource>) -
+@@ -1794,6 +1949,7 @@ fn make(device: &ID3D12Device, buffer: impl Fn(u64) -> Option<ID3D12Resource>) -
          hybrid,
          world,
          raise,
@@ -241,7 +247,7 @@ index 512ce4d..979b8f3 100644
          raise_without_depth,
          air,
          reflect,
-@@ -2011,6 +2161,15 @@ pub(crate) fn fill_asked() -> bool {
+@@ -2011,6 +2167,15 @@ pub(crate) fn fill_asked() -> bool {
      }
  }
  
@@ -257,7 +263,7 @@ index 512ce4d..979b8f3 100644
  /// What the passes read and write, as views in the heap the list has set.
  pub(crate) struct Views {
      /// The image the title's program just wrote.
-@@ -2023,6 +2182,8 @@ pub(crate) struct Views {
+@@ -2023,6 +2188,8 @@ pub(crate) struct Views {
      /// The size of the depth (the image's but for [`Role::Miss`]).
      pub(crate) depth_size: [u32; 2],
      pub(crate) history_depth: bool,
@@ -266,7 +272,7 @@ index 512ce4d..979b8f3 100644
  }
  
  /// For the line every ten seconds: what the stand-in for reflections did.
-@@ -2421,8 +2582,45 @@ pub(crate) fn after(list: &HostList, role: Role, views: &Views) -> bool {
+@@ -2421,8 +2588,45 @@ pub(crate) fn after(list: &HostList, role: Role, views: &Views) -> bool {
                          run(&h.trace, 10, 6, 1);
                      }
                  }
@@ -313,7 +319,7 @@ index 512ce4d..979b8f3 100644
                      if words[17] != 0 {
                          run(&h.snapshot, 40, 23, 1);
                      } else {
-@@ -2459,10 +2657,14 @@ mod tests {
+@@ -2459,10 +2663,14 @@ mod tests {
              ("PLACE\n#define COHERENT_GATHER", s!("place")),
              ("GATHER\n#define COHERENT_GATHER", s!("gather")),
              ("COMPACT_CELLS", s!("compact_cells")),
@@ -328,7 +334,7 @@ index 512ce4d..979b8f3 100644
              ("KEEP\n#define WORLD_CACHE", s!("keep")),
              ("PLACE\n#define WORLD_CACHE\n#define COHERENT_GATHER", s!("place")),
              ("WORLD_UPDATE", s!("world_update")),
-@@ -2582,6 +2784,28 @@ mod tests {
+@@ -2582,6 +2790,28 @@ mod tests {
      }
  
  
@@ -1044,7 +1050,7 @@ index f169c01..bd7397a 100644
 +    }
  }
 diff --git a/crates/larp-gpu/src/pipeline/host.rs b/crates/larp-gpu/src/pipeline/host.rs
-index d1ea540..f86eed0 100644
+index d1ea540..40c82f5 100644
 --- a/crates/larp-gpu/src/pipeline/host.rs
 +++ b/crates/larp-gpu/src/pipeline/host.rs
 @@ -8,7 +8,7 @@
@@ -1056,7 +1062,7 @@ index d1ea540..f86eed0 100644
  use std::sync::{Arc, LazyLock, OnceLock, RwLock};
  
  use larp_shader::emit::{ROOT_CBV_SPACE, SAMPLER_SPACE, USER_DATA_SPACE};
-@@ -24,6 +24,100 @@ use crate::host::host;
+@@ -24,6 +24,138 @@ use crate::host::host;
  #[path = "compiler_guard.rs"]
  pub(crate) mod compiler_guard;
  
@@ -1154,10 +1160,62 @@ index d1ea540..f86eed0 100644
 +    }
 +}
 +
++/// Runs a mesh-emulation helper translation (`FastMeshPipeline` VS/CS, output
++/// pruning, depth packing, fused index) with binding promotions disabled so its
++/// root interface matches `LeanStages::All` (`ms_translated.host`), WITHOUT
++/// touching `shader_cache.rs` (which is hashed into `source_stamp` and would
++/// invalidate the entire 85k-shader VSH2 cache). If the disk cache holds a
++/// stale promoted entry from an earlier run, falls back to a memoized direct
++/// unpromoted translation.
++fn mesh_helper_unpromoted<E: std::fmt::Display>(
++    ms_hash: &str,
++    ps_dxil: Option<&[u8]>,
++    kind: u8,
++    expected: &larp_shader::emit::HostShader,
++    cached: impl FnOnce() -> Result<larp_shader::emit::HostShader, String>,
++    direct: impl FnOnce() -> Result<larp_shader::emit::HostShader, E>,
++) -> Result<larp_shader::emit::HostShader, String> {
++    larp_shader::emit::with_promote_cbvs_disabled(|| match cached() {
++        Ok(shader) if !shader.has_promotions() && mesh_fast_interface_matches(expected, &shader) => Ok(shader),
++        Ok(_) => {
++            static MEMO: LazyLock<RwLock<HashMap<(String, u64, u8), Result<larp_shader::emit::HostShader, String>>>> =
++                LazyLock::new(|| RwLock::new(HashMap::new()));
++            let ps_key = ps_dxil.map_or(0, |b| {
++                u64::from_le_bytes(blake3::hash(b).as_bytes()[..8].try_into().unwrap())
++            });
++            let key = (ms_hash.to_owned(), ps_key, kind);
++            if let Some(hit) = MEMO.read().unwrap_or_else(|e| e.into_inner()).get(&key) {
++                return hit.clone();
++            }
++            let fresh = direct().map_err(|e| e.to_string());
++            let mut guard = MEMO.write().unwrap_or_else(|e| e.into_inner());
++            if guard.len() < 4096 {
++                guard.entry(key).or_insert_with(|| fresh.clone());
++            }
++            fresh
++        }
++        Err(e) => Err(e),
++    })
++}
++
  /// A stream's graphics state, owned (the title's stream lives only for the
  /// creation call). Subobjects the stream leaves out keep D3D12's defaults.
  pub(crate) struct GraphicsState {
-@@ -1882,9 +1976,11 @@ impl HostPipeline {
+@@ -1876,15 +2008,24 @@ impl HostPipeline {
+                 {
+                     return None;
+                 }
+-                let mut cs = crate::shader_cache::mesh_output_pruned_shader(&ms_shader.container, &emu_meta, ps_dxil).ok()?;
++                let mut cs = mesh_helper_unpromoted(
++                    &ms_shader.hash,
++                    ps_dxil,
++                    1,
++                    &ms_translated.host,
++                    || crate::shader_cache::mesh_output_pruned_shader(&ms_shader.container, &emu_meta, ps_dxil),
++                    || larp_shader::emit::translate_mesh_output_pruned(&ms_shader.container, &emu_meta, ps_dxil),
++                ).ok()?;
+                 if !mesh_fast_interface_matches(&ms_translated.host, &cs)
+                     || cs.mesh_emu.as_ref() != Some(&emu_meta)
                  {
                      return None;
                  }
@@ -1171,7 +1229,20 @@ index d1ea540..f86eed0 100644
                  tracing::info!(?shaders, depth_only = ps_dxil.is_none(), "mesh output pruning enabled for pipeline");
                  Some(pso)
              })();
-@@ -2036,9 +2132,9 @@ impl HostPipeline {
+@@ -2031,14 +2172,21 @@ impl HostPipeline {
+                     || stages.len() != 1 || ps_dxil.is_some() || g.targets.NumRenderTargets != 0
+                     || ms_translated.replaced || quad_stage.is_some() || crate::mesh_emu::fast_enabled()
+                 { return None; }
+-                let mut cs = crate::shader_cache::mesh_depth_packed_shader(&ms_shader.container, &emu_meta).ok()?;
++                let mut cs = mesh_helper_unpromoted(
++                    &ms_shader.hash,
++                    None,
++                    2,
++                    &ms_translated.host,
++                    || crate::shader_cache::mesh_depth_packed_shader(&ms_shader.container, &emu_meta),
++                    || larp_shader::emit::translate_mesh_depth_packed(&ms_shader.container, &emu_meta),
++                ).ok()?;
+                 if !mesh_fast_interface_matches(&ms_translated.host, &cs) { return None; }
                  let layout = cs.mesh_emu.take()?;
                  if layout.group_bytes() >= emu_meta.group_bytes() || layout.reads_group_id != emu_meta.reads_group_id { return None; }
                  let mut vs = larp_shader::emit::unpack_vertex_shader(&layout, None).ok()?;
@@ -1184,7 +1255,7 @@ index d1ea540..f86eed0 100644
                  let packed_cs = create_cs(&cs.dxil).ok()?;
                  gfx_desc.VS = D3D12_SHADER_BYTECODE { pShaderBytecode: vs.as_ptr().cast(), BytecodeLength: vs.len() };
                  let name = super::blobs::name("mesh-emu-depth-packed-gfx", &gfx_root_blob, &[&vs], &blob_state);
-@@ -2061,9 +2157,9 @@ impl HostPipeline {
+@@ -2061,9 +2209,9 @@ impl HostPipeline {
                      return None;
                  }
                  let mut vs = larp_shader::emit::unpack_vertex_shader_indexed(&emu_meta, ps_dxil).ok()?;
@@ -1197,9 +1268,19 @@ index d1ea540..f86eed0 100644
                  gfx_desc.VS = D3D12_SHADER_BYTECODE {
                      pShaderBytecode: vs.as_ptr().cast(),
                      BytecodeLength: vs.len(),
-@@ -2085,9 +2181,7 @@ impl HostPipeline {
+@@ -2083,11 +2231,16 @@ impl HostPipeline {
+                 {
+                     return None;
                  }
-                 let mut cs = crate::shader_cache::mesh_fused_index_shader(&ms_shader.container, &emu_meta).ok()?;
+-                let mut cs = crate::shader_cache::mesh_fused_index_shader(&ms_shader.container, &emu_meta).ok()?;
++                let mut cs = mesh_helper_unpromoted(
++                    &ms_shader.hash,
++                    None,
++                    3,
++                    &ms_translated.host,
++                    || crate::shader_cache::mesh_fused_index_shader(&ms_shader.container, &emu_meta),
++                    || larp_shader::emit::translate_mesh_fused_index(&ms_shader.container, &emu_meta),
++                ).ok()?;
                  if !mesh_fast_interface_matches(&ms_translated.host, &cs) { return None; }
 -                let mut validator = larp_shader::emit::validator::Validator::load(
 -                    larp_shader::emit::validator::Validator::default_path().as_deref()).ok()?;
@@ -1208,14 +1289,22 @@ index d1ea540..f86eed0 100644
                  let cs_ib_param = cs_params.len() as u32;
                  cs_params.push(D3D12_ROOT_PARAMETER1 {
                      ParameterType: D3D12_ROOT_PARAMETER_TYPE_UAV,
-@@ -2127,16 +2221,38 @@ impl HostPipeline {
+@@ -2127,45 +2280,121 @@ impl HostPipeline {
                  {
                      return None;
                  }
 -                use larp_shader::emit::{self, validator::Validator};
+-                let (mut vs, indexed) = match crate::shader_cache::mesh_vertex_shader(&ms_shader.container, &emu_meta, ps_dxil, true) {
 +                use larp_shader::emit;
 +                let cand = MESH_FAST_CANDIDATES.fetch_add(1, Relaxed) + 1;
-                 let (mut vs, indexed) = match crate::shader_cache::mesh_vertex_shader(&ms_shader.container, &emu_meta, ps_dxil, true) {
++                let (mut vs, indexed) = match mesh_helper_unpromoted(
++                    &ms_shader.hash,
++                    ps_dxil,
++                    4,
++                    &ms_translated.host,
++                    || crate::shader_cache::mesh_vertex_shader(&ms_shader.container, &emu_meta, ps_dxil, true),
++                    || emit::translate_mesh_vertex_indexed(&ms_shader.container, &emu_meta, ps_dxil),
++                ) {
                      Ok(vs) => (vs, true),
 -                    Err(_) if crate::mesh_emu::fast_requires_minimal() => return None,
 -                    Err(_) => (crate::shader_cache::mesh_vertex_shader(&ms_shader.container, &emu_meta, ps_dxil, false).ok()?, false),
@@ -1227,7 +1316,14 @@ index d1ea540..f86eed0 100644
 +                        log_mesh_fast_milestone(cand);
 +                        return None;
 +                    }
-+                    Err(_) => match crate::shader_cache::mesh_vertex_shader(&ms_shader.container, &emu_meta, ps_dxil, false) {
++                    Err(_) => match mesh_helper_unpromoted(
++                        &ms_shader.hash,
++                        ps_dxil,
++                        5,
++                        &ms_translated.host,
++                        || crate::shader_cache::mesh_vertex_shader(&ms_shader.container, &emu_meta, ps_dxil, false),
++                        || emit::translate_mesh_vertex(&ms_shader.container, &emu_meta, ps_dxil),
++                    ) {
 +                        Ok(vs) => (vs, false),
 +                        Err(e) => {
 +                            let n = MESH_FAST_REJ_VS.fetch_add(1, Relaxed);
@@ -1251,8 +1347,17 @@ index d1ea540..f86eed0 100644
                  let compatible = |cs: &larp_shader::emit::HostShader| {
                      mesh_fast_interface_matches(&ms_translated.host, cs)
                          && cs.mesh_emu.as_ref() == Some(&emu_meta)
-@@ -2145,27 +2261,53 @@ impl HostPipeline {
-                     crate::shader_cache::mesh_indices_shader(&ms_shader.container, true).ok()
+                 };
+                 let minimal = if indexed {
+-                    crate::shader_cache::mesh_indices_shader(&ms_shader.container, true).ok()
++                    mesh_helper_unpromoted(
++                        &ms_shader.hash,
++                        None,
++                        6,
++                        &ms_translated.host,
++                        || crate::shader_cache::mesh_indices_shader(&ms_shader.container, true),
++                        || emit::translate_mesh_indices_indexed(&ms_shader.container),
++                    ).ok()
                          .filter(compatible)
                          .and_then(|mut cs| {
 -                            validator.validate(&mut cs.dxil).ok()?;
@@ -1272,7 +1377,14 @@ index d1ea540..f86eed0 100644
 -                        let mut cs = crate::shader_cache::mesh_indices_shader(&ms_shader.container, false).ok()?;
 -                        if !compatible(&cs) { return None; }
 -                        validator.validate(&mut cs.dxil).ok()?;
-+                        let Some(mut cs) = crate::shader_cache::mesh_indices_shader(&ms_shader.container, false).ok() else {
++                        let Some(mut cs) = mesh_helper_unpromoted(
++                            &ms_shader.hash,
++                            None,
++                            7,
++                            &ms_translated.host,
++                            || crate::shader_cache::mesh_indices_shader(&ms_shader.container, false),
++                            || emit::translate_mesh_index_only(&ms_shader.container),
++                        ).ok() else {
 +                            MESH_FAST_REJ_CS.fetch_add(1, Relaxed);
 +                            log_mesh_fast_milestone(cand);
 +                            return None;
@@ -1314,7 +1426,7 @@ index d1ea540..f86eed0 100644
                      Some(gs)
                  } else { None };
                  let descriptor = |kind, register, visibility| D3D12_ROOT_PARAMETER1 {
-@@ -2243,8 +2385,14 @@ impl HostPipeline {
+@@ -2243,8 +2472,14 @@ impl HostPipeline {
                      ..Default::default()
                  };
                  let name = super::blobs::name("mesh-fast-gfx", &gfx_blob, &[&vs.dxil, ps_dxil.unwrap_or(&[]), guard_gs.as_deref().unwrap_or(&[])], &blob_state);
@@ -1331,7 +1443,7 @@ index d1ea540..f86eed0 100644
                  Some(FastMeshPipeline {
                      cs_pso, cs_root, cs_ib_param, gfx_pso, gfx_root,
                      gfx_stages: bound, gfx_srv_param, gfx_base_param, gfx_map_param, indexed,
-@@ -3591,6 +3739,7 @@ mod tests {
+@@ -3591,6 +3826,7 @@ mod tests {
              stage,
              hash: hash.to_owned(),
              ambient_role: OnceLock::new(),
@@ -1339,7 +1451,7 @@ index d1ea540..f86eed0 100644
              cull: false,
              container: Vec::new(),
              builder_spilled: OnceLock::new(),
-@@ -4424,4 +4573,13 @@ mod tests {
+@@ -4424,4 +4660,22 @@ mod tests {
          };
          assert_ne!(k1, k14);
      }
@@ -1351,6 +1463,15 @@ index d1ea540..f86eed0 100644
 +        assert!(!mesh_fast_no_gs_requested(Some("off")));
 +        assert!(mesh_fast_no_gs_requested(Some("1")));
 +        assert!(mesh_fast_no_gs_requested(Some(" true ")));
++    }
++
++    #[test]
++    fn mesh_helper_unpromoted_disables_promotions_in_scope() {
++        let mut observed = true;
++        larp_shader::emit::with_promote_cbvs_disabled(|| {
++            observed = larp_shader::emit::promote_bindings_enabled();
++        });
++        assert!(!observed, "emulated mesh FastMesh/pruned translations must match LeanStages::All unpromoted bindings");
 +    }
  }
 diff --git a/crates/larp-gpu/src/pipeline/make.rs b/crates/larp-gpu/src/pipeline/make.rs
@@ -1395,103 +1516,6 @@ index ae36daf..f0e61d5 100644
  ];
  /// Nor do those with these prefixes.
  const RUNTIME_ONLY_PREFIXES: [&str; 3] = ["LARP_PRELOAD_", "LARP_LOG_", "LARP_FRAME_WARP"];
-diff --git a/crates/larp-gpu/src/shader_cache.rs b/crates/larp-gpu/src/shader_cache.rs
-index b2c3a80..992a044 100644
---- a/crates/larp-gpu/src/shader_cache.rs
-+++ b/crates/larp-gpu/src/shader_cache.rs
-@@ -694,49 +694,62 @@ fn mesh_vertex_scope(rules: &[u8; 32], emu: &MeshEmu, ps: Option<&[u8]>) -> [u8;
- }
- 
- pub(crate) fn mesh_output_pruned_shader(container: &[u8], emu: &MeshEmu, ps: Option<&[u8]>) -> Result<HostShader, String> {
--    let translate = |c: &[u8]| larp_shader::emit::translate_mesh_output_pruned(c, emu, ps).map_err(|e| e.to_string());
-+    let translate = |c: &[u8]| {
-+        emit::with_promote_cbvs_disabled(|| larp_shader::emit::translate_mesh_output_pruned(c, emu, ps))
-+            .map_err(|e| e.to_string())
-+    };
-     if CACHE.disk.get().is_none() { return translate(container); }
-     let scope = mesh_vertex_scope(&larp_shader::emit::rules_for(container), emu, ps);
--    translation_scoped(container, "mesh-output-pruned.dxil", &scope, translate)
-+    translation_scoped(container, "mesh-output-pruned-unpromoted.dxil", &scope, translate)
- }
- 
- pub(crate) fn mesh_fused_index_shader(container: &[u8], emu: &MeshEmu) -> Result<HostShader, String> {
--    let translate = |c: &[u8]| larp_shader::emit::translate_mesh_fused_index(c, emu).map_err(|e| e.to_string());
-+    let translate = |c: &[u8]| {
-+        emit::with_promote_cbvs_disabled(|| larp_shader::emit::translate_mesh_fused_index(c, emu))
-+            .map_err(|e| e.to_string())
-+    };
-     if CACHE.disk.get().is_none() { return translate(container); }
-     let scope = mesh_vertex_scope(&larp_shader::emit::rules_for(container), emu, None);
--    translation_scoped(container, "mesh-fused-index.dxil", &scope, translate)
-+    translation_scoped(container, "mesh-fused-index-unpromoted.dxil", &scope, translate)
- }
- 
- pub(crate) fn mesh_depth_packed_shader(container: &[u8], emu: &MeshEmu) -> Result<HostShader, String> {
--    let translate = |c: &[u8]| larp_shader::emit::translate_mesh_depth_packed(c, emu).map_err(|e| e.to_string());
-+    let translate = |c: &[u8]| {
-+        emit::with_promote_cbvs_disabled(|| larp_shader::emit::translate_mesh_depth_packed(c, emu))
-+            .map_err(|e| e.to_string())
-+    };
-     if CACHE.disk.get().is_none() { return translate(container); }
-     let scope = mesh_vertex_scope(&larp_shader::emit::rules_for(container), emu, None);
--    translation_scoped(container, "mesh-depth-packed.dxil", &scope, translate)
-+    translation_scoped(container, "mesh-depth-packed-unpromoted.dxil", &scope, translate)
- }
- 
- pub(crate) fn mesh_vertex_shader(container: &[u8], emu: &MeshEmu, ps: Option<&[u8]>, indexed: bool) -> Result<HostShader, String> {
-     let translate = |c: &[u8]| {
--        (if indexed {
--            larp_shader::emit::translate_mesh_vertex_indexed(c, emu, ps)
--        } else {
--            larp_shader::emit::translate_mesh_vertex(c, emu, ps)
-+        emit::with_promote_cbvs_disabled(|| {
-+            if indexed {
-+                larp_shader::emit::translate_mesh_vertex_indexed(c, emu, ps)
-+            } else {
-+                larp_shader::emit::translate_mesh_vertex(c, emu, ps)
-+            }
-         }).map_err(|e| e.to_string())
-     };
-     if CACHE.disk.get().is_none() { return translate(container); }
--    let id = if indexed { "mesh-vertex-indexed.dxil" } else { "mesh-vertex-corner.dxil" };
-+    let id = if indexed { "mesh-vertex-indexed-unpromoted.dxil" } else { "mesh-vertex-corner-unpromoted.dxil" };
-     let scope = mesh_vertex_scope(&larp_shader::emit::rules_for(container), emu, ps);
-     translation_scoped(container, id, &scope, translate)
- }
- 
- pub(crate) fn mesh_indices_shader(container: &[u8], indexed: bool) -> Result<HostShader, String> {
-     let translate = |c: &[u8]| {
--        (if indexed {
--            larp_shader::emit::translate_mesh_indices_indexed(c)
--        } else {
--            larp_shader::emit::translate_mesh_index_only(c)
-+        emit::with_promote_cbvs_disabled(|| {
-+            if indexed {
-+                larp_shader::emit::translate_mesh_indices_indexed(c)
-+            } else {
-+                larp_shader::emit::translate_mesh_index_only(c)
-+            }
-         }).map_err(|e| e.to_string())
-     };
--    let id = if indexed { "mesh-indices-indexed.dxil" } else { "mesh-indices-corner.dxil" };
-+    let id = if indexed { "mesh-indices-indexed-unpromoted.dxil" } else { "mesh-indices-corner-unpromoted.dxil" };
-     translation_scoped(container, id, &emit::rules_for(container), translate)
- }
- 
-@@ -2637,4 +2650,13 @@ mod tests {
-         assert_eq!(f.cache.cached_dxil(|| lookup.clone()), None);
-         assert_eq!(f.cache.hits.load(Ordering::Relaxed), 0);
-     }
-+
-+    #[test]
-+    fn mesh_emulation_helpers_disable_binding_promotions() {
-+        let mut observed = true;
-+        emit::with_promote_cbvs_disabled(|| {
-+            observed = emit::promote_bindings_enabled();
-+        });
-+        assert!(!observed, "emulated mesh FastMesh/pruned translations must match LeanStages::All unpromoted bindings");
-+    }
- }
 diff --git a/crates/larp-gpu/src/shader_replace.rs b/crates/larp-gpu/src/shader_replace.rs
 index 25bcf9c..6bbb7c6 100644
 --- a/crates/larp-gpu/src/shader_replace.rs
