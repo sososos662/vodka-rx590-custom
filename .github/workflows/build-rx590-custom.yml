@@ -16,16 +16,16 @@ jobs:
       - name: Checkout patch repo
         uses: actions/checkout@v4
 
-      - name: Assemble Vodka 0.8.1 + Legacy vodka-dev (aaa0446) + RX 590 V3 Polaris Turbo Mod
+      - name: Assemble Vodka 0.8.1 + Legacy 0.8.10 (3d62898) + RX 590 V4 Polaris Breakthrough Mod
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           git config --global core.autocrlf false
           git config --global core.longpaths true
 
-          git clone --single-branch --branch vodka-dev --depth 10 https://github.com/cgz12345/vodka-legacy.git legacy
+          git clone --single-branch --branch vodka-dev --depth 30 https://github.com/cgz12345/vodka-legacy.git legacy
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          git -C legacy checkout aaa04468a80e491856aa7397bfd2e31f78ef9524
+          git -C legacy checkout 3d6289895650a88d9d88827d4c1ee025b8b8a058
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           git init vodka-base
@@ -51,7 +51,7 @@ jobs:
           } finally {
             Pop-Location
           }
-          Write-Host "Applied rx590-hdd-deep-mod.patch (V3) cleanly!"
+          Write-Host "Applied rx590-hdd-deep-mod.patch (V4 Polaris Breakthrough) cleanly!"
 
       - name: Fetch FidelityFX SDK headers
         working-directory: vodka-candidate
@@ -77,6 +77,12 @@ jobs:
           cargo test --locked -p larp-gpu --lib ambient::tests::spec_probe_cap_settings_and_view_validation
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-gpu --lib shader_replace::wave64_rejects_fixed_32_but_accepts_native_variants
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib shader_replace::tests::skip_replace_and_nvidia_shadow_override_disable_matching_keys
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib pipeline::host::tests::mesh_fast_no_gs_parser_accepts_explicit_one
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib mesh_emu::tests::fast_indirect_never_reduces_original_group_capacity
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-gpu --lib pipeline::ambient_hook_tests::fog_local_lights_and_skip_names_respect_cull_and_match_containers
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

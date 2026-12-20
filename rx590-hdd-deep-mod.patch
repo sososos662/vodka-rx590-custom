@@ -1,5 +1,5 @@
 diff --git a/crates/larp-gpu/src/ambient.rs b/crates/larp-gpu/src/ambient.rs
-index eef7666..1f140df 100644
+index 512ce4d..979b8f3 100644
 --- a/crates/larp-gpu/src/ambient.rs
 +++ b/crates/larp-gpu/src/ambient.rs
 @@ -116,6 +116,25 @@ pub(crate) fn output_view_valid(role: Role, dimension: u32, format: u32, width:
@@ -119,7 +119,7 @@ index eef7666..1f140df 100644
  [numthreads(8, 8, 1)]
  void raise(uint3 at : SV_DispatchThreadID) {
      float2 size = float2(width, height);
-@@ -1562,6 +1638,31 @@ void raise(uint3 at : SV_DispatchThreadID) {
+@@ -1572,6 +1648,31 @@ void raise(uint3 at : SV_DispatchThreadID) {
      // Never under `least` times the estimate (1 without rays; the band's with them).
      float3 now = max(was, found * least);
      light[p] = pack(now);
@@ -151,7 +151,7 @@ index eef7666..1f140df 100644
      if (once > 0.0) {
          // At the places the next keep reads, the share of the light that is
          // the title's own.
-@@ -1631,6 +1732,11 @@ struct PerfPass {
+@@ -1641,6 +1742,11 @@ struct PerfPass {
      probes: u32,
  }
  
@@ -163,7 +163,7 @@ index eef7666..1f140df 100644
  struct WorldPass {
      keep: ID3D12PipelineState,
      place: ID3D12PipelineState,
-@@ -1655,6 +1761,7 @@ struct Pass {
+@@ -1665,6 +1771,7 @@ struct Pass {
      hybrid: Option<HybridPass>,
      world: Option<WorldPass>,
      raise: ID3D12PipelineState,
@@ -171,7 +171,7 @@ index eef7666..1f140df 100644
      raise_without_depth: Option<ID3D12PipelineState>,
      air: ID3D12PipelineState,
      reflect: Option<ID3D12PipelineState>,
-@@ -1712,12 +1819,14 @@ fn make(device: &ID3D12Device, buffer: impl Fn(u64) -> Option<ID3D12Resource>) -
+@@ -1725,12 +1832,14 @@ fn make(device: &ID3D12Device, buffer: impl Fn(u64) -> Option<ID3D12Resource>) -
          (pipeline("PLACE", s!("place"))?, pipeline("GATHER", s!("gather"))?, None)
      };
      let probes = match std::env::var("LARP_AMBIENT_PROBE_GRID").as_deref() {
@@ -186,7 +186,7 @@ index eef7666..1f140df 100644
          Ok("6") => 6,
          Ok("8") => 8,
          _ => 12,
-@@ -1755,6 +1864,46 @@ fn make(device: &ID3D12Device, buffer: impl Fn(u64) -> Option<ID3D12Resource>) -
+@@ -1768,6 +1877,46 @@ fn make(device: &ID3D12Device, buffer: impl Fn(u64) -> Option<ID3D12Resource>) -
          })
      })().inspect_err(|e| tracing::warn!(error = %e, "no history-aware diffuse light; keeping the spatial estimate")).ok() } else { None };
      let raise = pipeline("RAISE", s!("raise"))?;
@@ -233,7 +233,7 @@ index eef7666..1f140df 100644
      let raise_without_depth = if larp_shader::emit::host_is_amd() && larp_shader::emit::mesh_emulation() && !crate::rt::on() {
          pipeline("RAISE", s!("raise_without_depth"))
              .inspect_err(|error| tracing::warn!(%error, "depth-free diffuse recovery unavailable"))
-@@ -1781,6 +1930,7 @@ fn make(device: &ID3D12Device, buffer: impl Fn(u64) -> Option<ID3D12Resource>) -
+@@ -1794,6 +1943,7 @@ fn make(device: &ID3D12Device, buffer: impl Fn(u64) -> Option<ID3D12Resource>) -
          hybrid,
          world,
          raise,
@@ -241,7 +241,7 @@ index eef7666..1f140df 100644
          raise_without_depth,
          air,
          reflect,
-@@ -1998,6 +2148,15 @@ pub(crate) fn fill_asked() -> bool {
+@@ -2011,6 +2161,15 @@ pub(crate) fn fill_asked() -> bool {
      }
  }
  
@@ -257,7 +257,7 @@ index eef7666..1f140df 100644
  /// What the passes read and write, as views in the heap the list has set.
  pub(crate) struct Views {
      /// The image the title's program just wrote.
-@@ -2010,6 +2169,8 @@ pub(crate) struct Views {
+@@ -2023,6 +2182,8 @@ pub(crate) struct Views {
      /// The size of the depth (the image's but for [`Role::Miss`]).
      pub(crate) depth_size: [u32; 2],
      pub(crate) history_depth: bool,
@@ -266,7 +266,7 @@ index eef7666..1f140df 100644
  }
  
  /// For the line every ten seconds: what the stand-in for reflections did.
-@@ -2408,8 +2569,45 @@ pub(crate) fn after(list: &HostList, role: Role, views: &Views) -> bool {
+@@ -2421,8 +2582,45 @@ pub(crate) fn after(list: &HostList, role: Role, views: &Views) -> bool {
                          run(&h.trace, 10, 6, 1);
                      }
                  }
@@ -313,7 +313,7 @@ index eef7666..1f140df 100644
                      if words[17] != 0 {
                          run(&h.snapshot, 40, 23, 1);
                      } else {
-@@ -2446,10 +2644,14 @@ mod tests {
+@@ -2459,10 +2657,14 @@ mod tests {
              ("PLACE\n#define COHERENT_GATHER", s!("place")),
              ("GATHER\n#define COHERENT_GATHER", s!("gather")),
              ("COMPACT_CELLS", s!("compact_cells")),
@@ -328,7 +328,7 @@ index eef7666..1f140df 100644
              ("KEEP\n#define WORLD_CACHE", s!("keep")),
              ("PLACE\n#define WORLD_CACHE\n#define COHERENT_GATHER", s!("place")),
              ("WORLD_UPDATE", s!("world_update")),
-@@ -2568,6 +2770,28 @@ mod tests {
+@@ -2582,6 +2784,28 @@ mod tests {
      }
  
  
@@ -358,41 +358,28 @@ index eef7666..1f140df 100644
      fn v100_ambient_pipeline_test() {
          if host().is_none() {
 diff --git a/crates/larp-gpu/src/dlssfg.rs b/crates/larp-gpu/src/dlssfg.rs
-index 56e6253..a6cf5c9 100644
+index 84560fb..b7d0870 100644
 --- a/crates/larp-gpu/src/dlssfg.rs
 +++ b/crates/larp-gpu/src/dlssfg.rs
-@@ -77,6 +77,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::{Acquire, Re
- use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
- use std::time::{Duration, Instant};
- 
-+use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
- use windows::Win32::Graphics::Direct3D12::{
-     D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_FENCE_FLAG_NONE, D3D12_HEAP_FLAG_NONE, D3D12_HEAP_PROPERTIES,
-     D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_DESC, D3D12_RESOURCE_DIMENSION_TEXTURE2D,
-@@ -88,6 +89,7 @@ use windows::Win32::Graphics::Direct3D12::{
- };
- use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT, DXGI_SAMPLE_DESC};
- use windows::Win32::Graphics::Dxgi::{DXGI_ERROR_DEVICE_REMOVED, IDXGISwapChain3};
-+use windows::Win32::System::Threading::{CreateEventW, ResetEvent, WaitForSingleObject};
- use windows::core::Interface;
- 
- use crate::host::{Host, HostList, transition};
-@@ -1434,14 +1436,32 @@ struct Cadence {
+@@ -1436,14 +1436,35 @@ struct Cadence {
      paired: bool,
  }
  
 +/// Opt-in relaxed frame-generation cadence (`LARP_FG_RELAXED_CADENCE=1`):
-+/// on GPU-bound low-FPS cards (<30 real FPS), waiting on the FG fence pushes
-+/// `elapsed` past `0.75 * interval` and causes `Cadence::permit` to drop every
-+/// second generated frame (~1.5x ping-pong) after GPU generation already ran.
-+/// With this switch set, resets only occur past 220 ms and GPU-bound paired
-+/// frames up to `2 * interval` are permitted instead of discarded.
++/// on GPU-bound low-FPS cards (<30 real FPS), waiting on the DXGI swap-chain
++/// `Present` or FG fence pushes `elapsed` past `0.75 * interval` (causing
++/// `Cadence::permit` to drop every second generated frame at ~1.5x ping-pong)
++/// and makes `Show::due` (anchored to pre-block `entered`) expire immediately,
++/// clumping generated+real presents ~4 ms apart with ~140 ms gaps (1% low 7 FPS).
++/// With this switch set, resets only occur past 220 ms, GPU-bound paired frames
++/// up to `2 * interval` are permitted, and `Show::due` / `Cadence::kept` anchor
++/// to post-`Present` `returned` so generated and real frames space evenly (~interval/2).
 +fn fg_relaxed_cadence() -> bool {
 +    static ON: OnceLock<bool> = OnceLock::new();
 +    *ON.get_or_init(|| {
 +        let on = std::env::var("LARP_FG_RELAXED_CADENCE").as_deref() == Ok("1");
 +        if on {
-+            tracing::info!("frame generation: relaxed low-FPS cadence enabled (LARP_FG_RELAXED_CADENCE=1)");
++            tracing::info!("frame generation: relaxed low-FPS cadence + returned-time pacing enabled (LARP_FG_RELAXED_CADENCE=1)");
 +        }
 +        on
 +    })
@@ -412,7 +399,7 @@ index 56e6253..a6cf5c9 100644
              *self = Self { arrival: Some(now), ..Self::default() };
              return None;
          }
-@@ -1450,8 +1470,21 @@ impl Cadence {
+@@ -1452,8 +1473,21 @@ impl Cadence {
          Some(step)
      }
  
@@ -435,7 +422,7 @@ index 56e6253..a6cf5c9 100644
          if caught_up { return false; }
          let Some(kept) = self.kept else { return true };
          let elapsed = now.saturating_duration_since(kept);
-@@ -1461,6 +1494,10 @@ impl Cadence {
+@@ -1463,6 +1497,10 @@ impl Cadence {
          elapsed >= tolerance && (!self.paired || elapsed <= interval - tolerance)
      }
  
@@ -446,44 +433,35 @@ index 56e6253..a6cf5c9 100644
      fn earliest_real(&self) -> Option<Instant> {
          self.kept?.checked_add(self.interval? / 4)
      }
-@@ -1499,6 +1536,7 @@ struct Presenting {
-     /// The size and format of the swap chain's buffers.
-     window: ([u32; 2], DXGI_FORMAT),
-     fence: ID3D12Fence,
-+    wait_event: HANDLE,
-     /// The value last signalled behind a list of ours.
-     sent: u64,
-     lists: Vec<OwnList>,
-@@ -1529,6 +1567,15 @@ struct Presenting {
- // used by whoever holds the lock) and plain values.
- unsafe impl Send for Presenting {}
+@@ -1475,12 +1513,20 @@ enum Show {
+ }
  
-+impl Drop for Presenting {
-+    fn drop(&mut self) {
-+        // SAFETY: the handle was created by `Presenting::new` and is owned by this value.
-+        if !self.wait_event.is_invalid() {
-+            let _ = unsafe { CloseHandle(self.wait_event) };
-+        }
-+    }
-+}
+ impl Show {
+-    fn due(self, interval: Duration) -> Option<Instant> {
++    fn due_with(self, interval: Duration, relaxed: bool) -> Option<Instant> {
+         match self {
+-            Self::Called { entered, hr: 0, .. } => entered.checked_add(interval / 2),
++            Self::Called { entered, returned, hr: 0 } => {
++                let anchor = if relaxed { returned } else { entered };
++                anchor.checked_add(interval / 2)
++            }
+             _ => None,
+         }
+     }
 +
- static PRESENTING: Mutex<Option<Presenting>> = Mutex::new(None);
++    #[cfg(test)]
++    fn due(self, interval: Duration) -> Option<Instant> {
++        self.due_with(interval, false)
++    }
+ }
  
- /// Told when [`Presenting::waiting`] gains a picture.
-@@ -1564,6 +1611,34 @@ fn frame_generation_backpressure_waits_only_at_capacity() {
-     assert_eq!(fg_wait_target([17, 23, 15, 16, 24, 20, 21, 18].into_iter(), 14), Some(15));
+ fn focused_window(swap_chain: &IDXGISwapChain3) -> bool {
+@@ -1587,6 +1633,32 @@ fn frame_generation_wait_slice_is_bounded() {
+     assert_eq!(fg_wait_slice_ms(Duration::from_secs(10)), 100);
  }
  
 +#[test]
-+fn frame_generation_wait_slice_is_bounded() {
-+    assert_eq!(fg_wait_slice_ms(Duration::ZERO), 1);
-+    assert_eq!(fg_wait_slice_ms(Duration::from_micros(200)), 1);
-+    assert_eq!(fg_wait_slice_ms(Duration::from_millis(17)), 17);
-+    assert_eq!(fg_wait_slice_ms(Duration::from_secs(10)), 100);
-+}
-+
-+#[test]
-+fn frame_generation_relaxed_cadence_allows_gpu_bound_pairs() {
++fn frame_generation_relaxed_cadence_and_returned_due() {
 +    let t0 = Instant::now();
 +    let mut c = Cadence::default();
 +    assert_eq!(c.arrive_with(t0, true, true), None);
@@ -496,70 +474,47 @@ index 56e6253..a6cf5c9 100644
 +    assert!(c.permit_with(next_present, false, true));
 +    // Low-FPS 140 ms step stays active in relaxed mode instead of resetting.
 +    assert!(c.arrive_with(t0 + Duration::from_millis(190), true, true).is_some());
-+}
-+
-+fn fg_wait_slice_ms(remaining: Duration) -> u32 {
-+    remaining.as_millis().clamp(1, 100) as u32
++    // When DXGI Present blocks 70 ms on a 76 ms real frame, strict due expires
++    // before Present returns, while relaxed due spaces Kept 38 ms after return.
++    let interval = Duration::from_millis(76);
++    let shown = Show::Called {
++        entered: t0,
++        returned: t0 + Duration::from_millis(70),
++        hr: 0,
++    };
++    assert_eq!(shown.due(interval), Some(t0 + Duration::from_millis(38)));
++    assert_eq!(shown.due_with(interval, true), Some(t0 + Duration::from_millis(108)));
 +}
 +
  impl Presenting {
      fn wait_value(&self, target: u64) {
          if self.completed() >= target {
-@@ -1571,13 +1646,31 @@ impl Presenting {
-         }
-         let _noted = crate::stall::doing(crate::stall::Doing::FrameGenWait, target);
-         let until = Instant::now() + Duration::from_secs(10);
--        while self.completed() < target {
--            if Instant::now() >= until {
-+        // SAFETY: `wait_event` is a live auto-reset event owned by this value.
-+        // Reset before arming so a stale signal from an earlier wait cannot cause
-+        // a spurious wakeup; if the GPU already reached `target`, D3D12 signals
-+        // the event immediately on `SetEventOnCompletion`.
-+        let _ = unsafe { ResetEvent(self.wait_event) };
-+        let armed = unsafe { self.fence.SetEventOnCompletion(target, self.wait_event) }.is_ok();
-+        loop {
-+            if self.completed() >= target {
-+                return;
-+            }
-+            let Some(remaining) = until.checked_duration_since(Instant::now()) else {
-                 crate::host::fail(format_args!(
-                     "frame generation: timed out waiting for fence {target}; context and textures still in use"
-                 ));
-+            };
-+            if armed {
-+                let slice = fg_wait_slice_ms(remaining);
-+                // SAFETY: `wait_event` is a live auto-reset event owned by this value.
-+                let waited = unsafe { WaitForSingleObject(self.wait_event, slice) };
-+                if waited == WAIT_OBJECT_0 && self.completed() >= target {
-+                    return;
-+                }
-+            } else {
-+                std::thread::sleep(remaining.min(Duration::from_micros(200)));
-             }
--            std::thread::sleep(Duration::from_micros(200));
-         }
+@@ -1883,8 +1955,8 @@ impl Presenting {
+         // Paired pictures belong to an earlier frame, whether the pacer
+         // delivers them or the title catches up during its next present.
+         match deliver_kept(paired, || self.show(host, Shown::Kept, !paired)) {
+-            Show::Called { entered, hr, .. } => {
+-                self.cadence.kept = Some(entered);
++            Show::Called { entered, returned, hr } => {
++                self.cadence.kept = Some(if fg_relaxed_cadence() { returned } else { entered });
+                 self.cadence.paired = paired && hr == 0;
+                 self.kept_failures = if hr < 0 { self.kept_failures.saturating_add(1) } else { 0 };
+                 if self.kept_failures >= FAILURES_TO_GIVE_UP {
+@@ -2539,7 +2611,8 @@ pub(crate) fn present(
+         return p.real_only(host, if caught_up { "catch-up" } else { "spacing" });
      }
- 
-@@ -1590,11 +1683,14 @@ impl Presenting {
-     fn new(owner: Generator, host: &Host, swap_chain: &IDXGISwapChain3, window: ([u32; 2], DXGI_FORMAT)) -> Option<Presenting> {
-         // SAFETY: plain object creation.
-         let fence = unsafe { host.device.CreateFence::<ID3D12Fence>(0, D3D12_FENCE_FLAG_NONE) }.ok()?;
-+        // SAFETY: plain auto-reset unnamed event owned by `Presenting` and closed on drop.
-+        let wait_event = unsafe { CreateEventW(None, false, false, None) }.ok()?;
-         Some(Presenting {
-             owner,
-             swap_chain: swap_chain.clone(),
-             window,
-             fence,
-+            wait_event,
-             sent: 0,
-             lists: Vec::new(),
-             pictures: None,
+     let first = p.show(host, Shown::Generated(0), true);
+-    let Some(due) = p.cadence.interval.and_then(|interval| first.due(interval)) else {
++    let relaxed = fg_relaxed_cadence();
++    let Some(due) = p.cadence.interval.and_then(|interval| first.due_with(interval, relaxed)) else {
+         DROPPED.fetch_add(1, Relaxed);
+         p.cut();
+         return match first {
 diff --git a/crates/larp-gpu/src/draw.rs b/crates/larp-gpu/src/draw.rs
-index 4ddf832..df9efbf 100644
+index 42dcb05..dca5dfc 100644
 --- a/crates/larp-gpu/src/draw.rs
 +++ b/crates/larp-gpu/src/draw.rs
-@@ -9139,7 +9139,10 @@ impl State {
+@@ -9140,7 +9140,10 @@ impl State {
      }
  
      fn ambient(&self, list: &HostList, p: &HostPipeline, role: crate::ambient::Role) -> bool {
@@ -571,7 +526,7 @@ index 4ddf832..df9efbf 100644
          use windows::Win32::Graphics::Dxgi::Common::{
              DXGI_FORMAT_D24_UNORM_S8_UINT, DXGI_FORMAT_D32_FLOAT, DXGI_FORMAT_D32_FLOAT_S8X24_UINT,
              DXGI_FORMAT_R24G8_TYPELESS, DXGI_FORMAT_R32_FLOAT, DXGI_FORMAT_R32_TYPELESS, DXGI_FORMAT_R32G8X24_TYPELESS,
-@@ -9157,7 +9160,33 @@ impl State {
+@@ -9158,7 +9161,33 @@ impl State {
          else {
              return false;
          };
@@ -606,7 +561,7 @@ index 4ddf832..df9efbf 100644
              t.used.iter().find(|u| {
                  u.kind == kind && u.root == RootType::Table && (u.slot, u.table_offset_dwords) == (slot, offset)
              })?;
-@@ -9181,31 +9210,47 @@ impl State {
+@@ -9182,31 +9211,47 @@ impl State {
                      return None;
                  }
              }
@@ -678,7 +633,7 @@ index 4ddf832..df9efbf 100644
          };
          let stencil_view = |view: Option<View>| -> bool {
              let view = view.map(|v| crate::descriptor::host::placed_texture(&v).unwrap_or(v));
-@@ -9241,7 +9286,7 @@ impl State {
+@@ -9242,7 +9287,7 @@ impl State {
              Role::Alpha => ALPHA,
              Role::Miss => MISS_LIGHT,
          };
@@ -687,7 +642,7 @@ index 4ddf832..df9efbf 100644
              if role == Role::Miss {
                  static SAID: std::sync::Once = std::sync::Once::new();
                  SAID.call_once(|| tracing::warn!(pipeline = %p.name, "ambient reflection miss output UAV was not found; original sky may remain"));
-@@ -9268,6 +9313,7 @@ impl State {
+@@ -9269,6 +9314,7 @@ impl State {
                  slices: 1,
                  depth_size: [of.Width as u32, of.Height],
                  history_depth: false,
@@ -695,7 +650,7 @@ index 4ddf832..df9efbf 100644
              });
          }
          let depth = match role {
-@@ -9304,11 +9350,13 @@ impl State {
+@@ -9305,11 +9351,13 @@ impl State {
                          return crate::ambient::reflection_fill(list, &Views {
                              image, depth: handle, size: [of.Width as u32, of.Height], slices: 1,
                              depth_size: [desc.Width as u32, desc.Height], history_depth: false,
@@ -709,7 +664,7 @@ index 4ddf832..df9efbf 100644
                      });
                  }
                  let found = usual.or_else(|| {
-@@ -9327,6 +9375,7 @@ impl State {
+@@ -9328,6 +9376,7 @@ impl State {
                          slices: 1,
                          depth_size: [of.Width as u32, of.Height],
                          history_depth: false,
@@ -717,7 +672,7 @@ index 4ddf832..df9efbf 100644
                      });
                  }
                  found
-@@ -9337,6 +9386,30 @@ impl State {
+@@ -9338,6 +9387,30 @@ impl State {
              return role == Role::Resolve
                  && crate::ambient::resolve_without_depth(list, image, [of.Width as u32, of.Height]);
          };
@@ -748,7 +703,7 @@ index 4ddf832..df9efbf 100644
          crate::ambient::after(list, role, &Views {
              image,
              depth,
-@@ -9348,6 +9421,7 @@ impl State {
+@@ -9349,6 +9422,7 @@ impl State {
                  && (seen.Width, seen.Height) == (of.Width, of.Height)
                  && seen.SampleDesc.Count == 1 && of.SampleDesc.Count == 1
                  && seen.DepthOrArraySize == 1 && of.DepthOrArraySize == 1,
@@ -756,6 +711,188 @@ index 4ddf832..df9efbf 100644
          })
      }
  
+@@ -10807,6 +10881,7 @@ impl State {
+         true
+     }
+ 
++    #[allow(clippy::too_many_arguments)]
+     fn execute_indirect_mesh_fast(
+         &mut self,
+         list: &HostList,
+@@ -10814,11 +10889,14 @@ impl State {
+         emu: &crate::pipeline::host::EmulatedMeshPipeline,
+         fast: &crate::pipeline::host::FastMeshPipeline,
+         bufs: &crate::mesh_emu::Buffers,
++        args_res: &ID3D12Resource,
+         args_base: u64,
+         args_off: u32,
+         cap: u32,
++        chunk_base: u32,
+         safe_max: u32,
+         stride: u32,
++        counter_res: Option<&ID3D12Resource>,
+         count_base: u64,
+         count_off: u32,
+         has_count: u32,
+@@ -10828,7 +10906,7 @@ impl State {
+         self.sync_mesh_emu_flush(list);
+         let slot = bufs.next_slot();
+         let l = &list.list;
+-        crate::mesh_emu::uav_barrier_all(l);
++        crate::mesh_emu::fast_args_barrier(l, args_res, counter_res);
+         let ind_before = list.mesh_emu_take_indirect(slot.index);
+         let out_before = list.mesh_emu_take_output(slot.index);
+         let ib_before = list.mesh_emu_take_compact(slot.index);
+@@ -10838,7 +10916,7 @@ impl State {
+             (&slot.compact, ib_before, D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
+         ]);
+         let (base, map) = if single {
+-            (0, bufs.dummy_srv_va)
++            (chunk_base, bufs.dummy_srv_va)
+         } else {
+             let map_before = list.mesh_emu_take_slot_map(slot.index);
+             crate::mesh_emu::transition(l, &slot.slot_map, map_before, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+@@ -10846,7 +10924,7 @@ impl State {
+         };
+         unsafe {
+             if single {
+-                let prep = [cap, emu.info.max_primitives, args_off, 0];
++                let prep = [cap, emu.info.max_primitives, args_off, chunk_base];
+                 l.SetComputeRootSignature(&bufs.prep_fast_root);
+                 l.SetPipelineState(&bufs.prep_fast_pso);
+                 l.SetComputeRoot32BitConstants(0, 4, prep.as_ptr().cast(), 0);
+@@ -10996,13 +11074,30 @@ impl State {
+         };
+         let limit = crate::mesh_emu::indirect_chunk_limit();
+         let split = safe_max == 1 && (!emu.info.reads_group_id || emu.cs_base_param.is_some()) && emu.batch_safe && limit > 1;
+-        if !split
++        let fast_split_ok = split && single_fast && crate::mesh_emu::fast_indirect_split_enabled();
++        if (!split || fast_split_ok)
+             && let Some(fast) = emu.fast.as_ref()
+             && emu.fast_indirect_safe
+             && (single_fast || (emu.cs_base_param.is_some() && emu.cs_map_param.is_some()))
+             && let Some(fast_cap) = crate::mesh_emu::indirect_fast_cap(cap, bufs.fast_group_cap(&emu.info))
+         {
+-            return self.execute_indirect_mesh_fast(list, p, emu, fast, bufs, args_base, args_off, fast_cap, safe_max, stride, count_base, count_off, has_count);
++            let counter_res = counter.as_ref().map(|(c, _)| &c.buffer);
++            if fast_split_ok {
++                let chunks = crate::mesh_emu::fast_indirect_chunks(cap, fast_cap, limit);
++                for chunk_base in crate::mesh_emu::indirect_chunk_bases(fast_cap, chunks > 1).take(chunks) {
++                    if !self.execute_indirect_mesh_fast(
++                        list, p, emu, fast, bufs, &args.buffer, args_base, args_off,
++                        fast_cap, chunk_base, safe_max, stride, counter_res, count_base, count_off, has_count,
++                    ) {
++                        return false;
++                    }
++                }
++                return true;
++            }
++            return self.execute_indirect_mesh_fast(
++                list, p, emu, fast, bufs, &args.buffer, args_base, args_off,
++                fast_cap, 0, safe_max, stride, counter_res, count_base, count_off, has_count,
++            );
+         }
+         let batching = crate::mesh_emu::batch_enabled();
+         // Compact preparation uses its fourth constant for the direct count.
+diff --git a/crates/larp-gpu/src/mesh_emu.rs b/crates/larp-gpu/src/mesh_emu.rs
+index d4e5479..532ccc2 100644
+--- a/crates/larp-gpu/src/mesh_emu.rs
++++ b/crates/larp-gpu/src/mesh_emu.rs
+@@ -511,6 +511,34 @@ pub(crate) fn scoped_barriers_enabled() -> bool {
+     *ENABLED.get_or_init(|| std::env::var_os("LARP_MESH_SCOPED_BARRIERS").is_some_and(|v| v == "1"))
+ }
+ 
++pub(crate) fn fast_args_barrier(
++    list: &ID3D12GraphicsCommandList,
++    args: &ID3D12Resource,
++    counter: Option<&ID3D12Resource>,
++) {
++    if scoped_barriers_enabled() {
++        let mut resources: [Option<&ID3D12Resource>; 2] = [None; 2];
++        let mut count = 0;
++        for res in std::iter::once(args).chain(counter) {
++            if unsafe { res.GetDesc() }.Flags.0 & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS.0 == 0 {
++                continue;
++            }
++            let raw = windows::core::Interface::as_raw(res);
++            if resources[..count].iter().flatten().any(|r| windows::core::Interface::as_raw(*r) == raw) {
++                continue;
++            }
++            resources[count] = Some(res);
++            count += 1;
++        }
++        scoped_uav_barriers(list, resources[..count].iter().flatten().copied());
++        STAT_SCOPED_BARRIERS.fetch_add(1, Ordering::Relaxed);
++        crate::benchmark::mesh_scoped_barrier();
++        return;
++    }
++    uav_barrier_all(list);
++    STAT_GLOBAL_BARRIERS.fetch_add(1, Ordering::Relaxed);
++}
++
+ fn batch_args_barrier(list: &ID3D12GraphicsCommandList, items: &[PendingMeshDraw]) {
+     if scoped_barriers_enabled() {
+         let mut resources: [Option<&ID3D12Resource>; 8] = [None; 8];
+@@ -640,6 +668,25 @@ pub(crate) fn indirect_fast_cap(baseline: u32, fast: u32) -> Option<u32> {
+     (baseline != 0 && fast >= baseline).then_some(fast)
+ }
+ 
++pub(crate) fn fast_indirect_split_enabled() -> bool {
++    static ON: OnceLock<bool> = OnceLock::new();
++    *ON.get_or_init(|| {
++        let on = std::env::var("VODKA_RX_MESH_FAST_INDIRECT_SPLIT").as_deref() == Ok("1");
++        if on {
++            tracing::info!("mesh fast: indirect chunk splitting enabled for FastMeshPipeline (VODKA_RX_MESH_FAST_INDIRECT_SPLIT=1)");
++        }
++        on
++    })
++}
++
++pub(crate) fn fast_indirect_chunks(baseline_cap: u32, fast_cap: u32, limit: usize) -> usize {
++    if fast_cap == 0 || limit <= 1 {
++        return 1;
++    }
++    let target = baseline_cap.saturating_mul(limit as u32).min(65535);
++    (target.div_ceil(fast_cap) as usize).clamp(1, limit)
++}
++
+ pub(crate) fn fast_index_capacity(bytes: u64, max_primitives: u32, cap: u32) -> u32 {
+     let stride = u64::from(max_primitives) * 12;
+     if stride == 0 {
+@@ -1779,8 +1826,13 @@ fn create_buffers(h: &Host) -> Option<Buffers> {
+     let fast = fast_enabled();
+     let mut compact_size = COMPACT_FALLBACK_SIZES[0];
+     'sizes: for size in candidates {
++        let ring = if wide_pool() && size >= 16 << 20 { (256 / (size >> 20)) as usize } else { preferred_ring };
++        // In 8-slot wide mode with FastMesh enabled, 6 MiB/slot (48 MiB total, less than 32 x 2 MiB)
++        // lets `fast_group_cap` reach the full 4,096 groups in a single indirect dispatch for up to 128 prims.
+         compact_size = if !compact_enabled() && !fast && !indexed_unpack_enabled() {
+             64 << 10
++        } else if fast && wide_pool() && size >= (16 << 20) && ring <= 8 && mesh_pool_allowed(size, 6 << 20, ring, memory) {
++            6 << 20
+         } else if size >= (8 << 20) {
+             COMPACT_FALLBACK_SIZES[0]
+         } else if size >= (4 << 20) {
+@@ -1788,7 +1840,6 @@ fn create_buffers(h: &Host) -> Option<Buffers> {
+         } else {
+             COMPACT_FALLBACK_SIZES[2]
+         };
+-        let ring = if wide_pool() && size >= 16 << 20 { (256 / (size >> 20)) as usize } else { preferred_ring };
+         for count in mesh_ring_candidates(ring) {
+             if !mesh_pool_allowed(size, compact_size, count, memory) {
+                 tracing::warn!(output_mb = size >> 20, ring = count, "mesh emulation scratch exceeds memory allowance; trying a smaller pool");
+@@ -2648,6 +2699,11 @@ mod tests {
+         assert_eq!(fast_index_capacity(2 << 20, 64, 128), 128);
+         assert_eq!(fast_index_capacity(128 * 12, 1, 128), 128);
+         assert_eq!(fast_index_capacity(128 * 12 - 1, 1, 128), 127);
++        assert_eq!(fast_index_capacity(6 << 20, 128, MAX_GROUP_CAP), MAX_GROUP_CAP);
++        assert_eq!(fast_indirect_chunks(1024, 4096, 4), 1);
++        assert_eq!(fast_indirect_chunks(1024, 2048, 4), 2);
++        assert_eq!(fast_indirect_chunks(2048, 4096, 4), 2);
++        assert_eq!(fast_indirect_chunks(1024, 1024, 1), 1);
+     }
+ 
+     #[test]
 diff --git a/crates/larp-gpu/src/pipeline.rs b/crates/larp-gpu/src/pipeline.rs
 index f169c01..bd7397a 100644
 --- a/crates/larp-gpu/src/pipeline.rs
@@ -929,10 +1066,191 @@ index f169c01..bd7397a 100644
 +    }
  }
 diff --git a/crates/larp-gpu/src/pipeline/host.rs b/crates/larp-gpu/src/pipeline/host.rs
-index d1ea540..71f8a85 100644
+index d1ea540..97b656d 100644
 --- a/crates/larp-gpu/src/pipeline/host.rs
 +++ b/crates/larp-gpu/src/pipeline/host.rs
-@@ -3591,6 +3591,7 @@ mod tests {
+@@ -24,6 +24,75 @@ use crate::host::host;
+ #[path = "compiler_guard.rs"]
+ pub(crate) mod compiler_guard;
+ 
++/// Validates synthesized/recomputed mesh DXIL using a per-thread cached
++/// `dxil.dll` `Validator` when available, instead of loading/freeing `dxil.dll`
++/// per PSO (and without serializing parallel pipeline worker threads behind a
++/// global mutex). When `dxil.dll` is absent on end-user Windows PCs without
++/// Windows SDK, translated shaders already carry valid retail `container::hash`
++/// signatures; unless `LARP_MESH_FAST_REQUIRE_VALIDATOR=1` is set, allow D3D12
++/// + `compiler_guard` to validate PSO creation instead of silently disabling
++/// `FastMeshPipeline` (Mesh-as-Vertex-Shader) on 100% of mesh pipelines.
++fn validate_mesh_dxil(dxil: &mut [u8]) -> bool {
++    use larp_shader::emit::validator::Validator;
++    use std::cell::RefCell;
++    use std::sync::Once;
++    static LOGGED: Once = Once::new();
++    static REQUIRE: OnceLock<bool> = OnceLock::new();
++    let require = *REQUIRE.get_or_init(|| {
++        std::env::var("LARP_MESH_FAST_REQUIRE_VALIDATOR").as_deref() == Ok("1")
++    });
++    thread_local! {
++        static VALIDATOR: RefCell<Option<Option<Validator>>> = const { RefCell::new(None) };
++    }
++    VALIDATOR.with(|cell| {
++        let mut slot = cell.borrow_mut();
++        let validator = slot.get_or_insert_with(|| {
++            match Validator::load(Validator::default_path().as_deref()) {
++                Ok(v) => {
++                    LOGGED.call_once(|| {
++                        tracing::info!("mesh emulation: cached per-thread dxil.dll validator ready for FastMesh / pruned / indexed pipelines");
++                    });
++                    Some(v)
++                }
++                Err(why) => {
++                    LOGGED.call_once(|| {
++                        tracing::info!(
++                            error = %why,
++                            require_validator = require,
++                            "mesh emulation: dxil.dll unavailable; relying on retail container::hash signing + D3D12 validation"
++                        );
++                    });
++                    None
++                }
++            }
++        });
++        match validator.as_mut() {
++            Some(v) => v.validate(dxil).is_ok(),
++            None => !require,
++        }
++    })
++}
++
++/// Opt-in Polaris/GCN fast-path (`VODKA_RX_MESH_FAST_NO_GS=1`): omits the
++/// `mesh_position_guard_gs` Geometry Shader on `FastMeshPipeline` so vertices
++/// stream directly VS -> Rasterizer without hitting Polaris's slow off-chip GS
++/// ring buffer, while keeping `LARP_MESH_EMU_GUARD_POS` untouched (zero VSH2
++/// shader cache invalidation).
++fn mesh_fast_no_gs_requested(value: Option<&str>) -> bool {
++    value.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on"))
++}
++
++fn mesh_fast_no_gs() -> bool {
++    static ON: OnceLock<bool> = OnceLock::new();
++    *ON.get_or_init(|| {
++        let on = mesh_fast_no_gs_requested(std::env::var("VODKA_RX_MESH_FAST_NO_GS").ok().as_deref());
++        if on {
++            tracing::info!("mesh fast: position-guard geometry shader omitted for native VS->Raster throughput (VODKA_RX_MESH_FAST_NO_GS=1)");
++        }
++        on
++    })
++}
++
+ /// A stream's graphics state, owned (the title's stream lives only for the
+ /// creation call). Subobjects the stream leaves out keep D3D12's defaults.
+ pub(crate) struct GraphicsState {
+@@ -1882,8 +1951,9 @@ impl HostPipeline {
+                 {
+                     return None;
+                 }
+-                let mut validator = larp_shader::emit::validator::Validator::load(larp_shader::emit::validator::Validator::default_path().as_deref()).ok()?;
+-                validator.validate(&mut cs.dxil).ok()?;
++                if !validate_mesh_dxil(&mut cs.dxil) {
++                    return None;
++                }
+                 let pso = create_cs(&cs.dxil).ok()?;
+                 tracing::info!(?shaders, depth_only = ps_dxil.is_none(), "mesh output pruning enabled for pipeline");
+                 Some(pso)
+@@ -2036,9 +2106,9 @@ impl HostPipeline {
+                 let layout = cs.mesh_emu.take()?;
+                 if layout.group_bytes() >= emu_meta.group_bytes() || layout.reads_group_id != emu_meta.reads_group_id { return None; }
+                 let mut vs = larp_shader::emit::unpack_vertex_shader(&layout, None).ok()?;
+-                let mut validator = larp_shader::emit::validator::Validator::load(larp_shader::emit::validator::Validator::default_path().as_deref()).ok()?;
+-                validator.validate(&mut cs.dxil).ok()?;
+-                validator.validate(&mut vs).ok()?;
++                if !validate_mesh_dxil(&mut cs.dxil) || !validate_mesh_dxil(&mut vs) {
++                    return None;
++                }
+                 let packed_cs = create_cs(&cs.dxil).ok()?;
+                 gfx_desc.VS = D3D12_SHADER_BYTECODE { pShaderBytecode: vs.as_ptr().cast(), BytecodeLength: vs.len() };
+                 let name = super::blobs::name("mesh-emu-depth-packed-gfx", &gfx_root_blob, &[&vs], &blob_state);
+@@ -2061,9 +2131,9 @@ impl HostPipeline {
+                     return None;
+                 }
+                 let mut vs = larp_shader::emit::unpack_vertex_shader_indexed(&emu_meta, ps_dxil).ok()?;
+-                let mut validator = larp_shader::emit::validator::Validator::load(
+-                    larp_shader::emit::validator::Validator::default_path().as_deref()).ok()?;
+-                validator.validate(&mut vs).ok()?;
++                if !validate_mesh_dxil(&mut vs) {
++                    return None;
++                }
+                 gfx_desc.VS = D3D12_SHADER_BYTECODE {
+                     pShaderBytecode: vs.as_ptr().cast(),
+                     BytecodeLength: vs.len(),
+@@ -2085,9 +2155,7 @@ impl HostPipeline {
+                 }
+                 let mut cs = crate::shader_cache::mesh_fused_index_shader(&ms_shader.container, &emu_meta).ok()?;
+                 if !mesh_fast_interface_matches(&ms_translated.host, &cs) { return None; }
+-                let mut validator = larp_shader::emit::validator::Validator::load(
+-                    larp_shader::emit::validator::Validator::default_path().as_deref()).ok()?;
+-                validator.validate(&mut cs.dxil).ok()?;
++                if !validate_mesh_dxil(&mut cs.dxil) { return None; }
+                 let cs_ib_param = cs_params.len() as u32;
+                 cs_params.push(D3D12_ROOT_PARAMETER1 {
+                     ParameterType: D3D12_ROOT_PARAMETER_TYPE_UAV,
+@@ -2127,7 +2195,7 @@ impl HostPipeline {
+                 {
+                     return None;
+                 }
+-                use larp_shader::emit::{self, validator::Validator};
++                use larp_shader::emit;
+                 let (mut vs, indexed) = match crate::shader_cache::mesh_vertex_shader(&ms_shader.container, &emu_meta, ps_dxil, true) {
+                     Ok(vs) => (vs, true),
+                     Err(_) if crate::mesh_emu::fast_requires_minimal() => return None,
+@@ -2136,7 +2204,6 @@ impl HostPipeline {
+                 if !mesh_fast_interface_matches(&ms_translated.host, &vs) {
+                     return None;
+                 }
+-                let mut validator = Validator::load(Validator::default_path().as_deref()).ok()?;
+                 let compatible = |cs: &larp_shader::emit::HostShader| {
+                     mesh_fast_interface_matches(&ms_translated.host, cs)
+                         && cs.mesh_emu.as_ref() == Some(&emu_meta)
+@@ -2145,8 +2212,7 @@ impl HostPipeline {
+                     crate::shader_cache::mesh_indices_shader(&ms_shader.container, true).ok()
+                         .filter(compatible)
+                         .and_then(|mut cs| {
+-                            validator.validate(&mut cs.dxil).ok()?;
+-                            Some(cs)
++                            validate_mesh_dxil(&mut cs.dxil).then_some(cs)
+                         })
+                 } else { None };
+                 let indices_only = minimal.is_some();
+@@ -2158,14 +2224,15 @@ impl HostPipeline {
+                     None => {
+                         let mut cs = crate::shader_cache::mesh_indices_shader(&ms_shader.container, false).ok()?;
+                         if !compatible(&cs) { return None; }
+-                        validator.validate(&mut cs.dxil).ok()?;
++                        if !validate_mesh_dxil(&mut cs.dxil) { return None; }
+                         cs
+                     }
+                 };
+-                validator.validate(&mut vs.dxil).ok()?;
+-                let guard_gs = if guard_positions {
++                if !validate_mesh_dxil(&mut vs.dxil) { return None; }
++                let use_guard_gs = guard_positions && !mesh_fast_no_gs();
++                let guard_gs = if use_guard_gs {
+                     let mut gs = emit::mesh_position_guard_gs(&vs.dxil, ps_dxil).ok()?;
+-                    validator.validate(&mut gs).ok()?;
++                    if !validate_mesh_dxil(&mut gs) { return None; }
+                     Some(gs)
+                 } else { None };
+                 let descriptor = |kind, register, visibility| D3D12_ROOT_PARAMETER1 {
+@@ -2244,7 +2311,7 @@ impl HostPipeline {
+                 };
+                 let name = super::blobs::name("mesh-fast-gfx", &gfx_blob, &[&vs.dxil, ps_dxil.unwrap_or(&[]), guard_gs.as_deref().unwrap_or(&[])], &blob_state);
+                 let gfx_pso = make_emu_gfx(&gfx_root, &gfx_desc, "mesh-fast-gfx", &name).ok()?;
+-                tracing::info!(shader = %ms_shader.hash, indexed, indices_only, guarded = guard_positions, "mesh fast pipeline accepted");
++                tracing::info!(shader = %ms_shader.hash, indexed, indices_only, guarded = use_guard_gs, "mesh fast pipeline accepted");
+                 Some(FastMeshPipeline {
+                     cs_pso, cs_root, cs_ib_param, gfx_pso, gfx_root,
+                     gfx_stages: bound, gfx_srv_param, gfx_base_param, gfx_map_param, indexed,
+@@ -3591,6 +3658,7 @@ mod tests {
              stage,
              hash: hash.to_owned(),
              ambient_role: OnceLock::new(),
@@ -940,6 +1258,20 @@ index d1ea540..71f8a85 100644
              cull: false,
              container: Vec::new(),
              builder_spilled: OnceLock::new(),
+@@ -4424,4 +4492,13 @@ mod tests {
+         };
+         assert_ne!(k1, k14);
+     }
++
++    #[test]
++    fn mesh_fast_no_gs_parser_accepts_explicit_one() {
++        assert!(!mesh_fast_no_gs_requested(None));
++        assert!(!mesh_fast_no_gs_requested(Some("0")));
++        assert!(!mesh_fast_no_gs_requested(Some("off")));
++        assert!(mesh_fast_no_gs_requested(Some("1")));
++        assert!(mesh_fast_no_gs_requested(Some(" true ")));
++    }
+ }
 diff --git a/crates/larp-gpu/src/pipeline/make.rs b/crates/larp-gpu/src/pipeline/make.rs
 index 5c7372f..cb0e8eb 100644
 --- a/crates/larp-gpu/src/pipeline/make.rs
@@ -953,17 +1285,18 @@ index 5c7372f..cb0e8eb 100644
              container: Vec::new(),
              builder_spilled: OnceLock::new(),
 diff --git a/crates/larp-gpu/src/pipeline/manifest.rs b/crates/larp-gpu/src/pipeline/manifest.rs
-index be21021..9b5145d 100644
+index ae36daf..f0e61d5 100644
 --- a/crates/larp-gpu/src/pipeline/manifest.rs
 +++ b/crates/larp-gpu/src/pipeline/manifest.rs
-@@ -365,6 +365,20 @@ const RUNTIME_ONLY: &[&str] = &[
+@@ -368,6 +368,25 @@ const RUNTIME_ONLY: &[&str] = &[
      "LARP_RT_COMPACT_PREBUILT",
      "LARP_RT_COMPACT_MOST",
      "LARP_RT_SLAB_HEAPS",
-+    // RX 590 Polaris V2/V3 runtime-only switches (do not alter translated shader blobs).
++    // RX 590 Polaris V2/V3/V4 runtime-only switches (do not alter translated shader blobs).
 +    "LARP_AMBIENT_SPEC_PROBE_CAP",
 +    "LARP_AMBIENT_CHROMA_SCRUB",
 +    "LARP_AMBIENT_STABLE",
++    "LARP_AMBIENT_TINTED_FILL",
 +    "LARP_AMBIENT_FAST_RESOLVE",
 +    "LARP_AMBIENT_PROBE_GRID",
 +    "LARP_AMBIENT_AO_TAPS",
@@ -973,15 +1306,19 @@ index be21021..9b5145d 100644
 +    "LARP_FOG_LOCAL_LIGHTS",
 +    "LARP_SKIP_SHADOW_MESH",
 +    "LARP_SKIP_PIPELINES",
++    "LARP_DXIL",
++    "LARP_MESH_FAST_REQUIRE_VALIDATOR",
 +    "VODKA_RX_SKIP_NAMES",
++    "VODKA_RX_MESH_FAST_NO_GS",
++    "VODKA_RX_MESH_FAST_INDIRECT_SPLIT",
  ];
  /// Nor do those with these prefixes.
  const RUNTIME_ONLY_PREFIXES: [&str; 3] = ["LARP_PRELOAD_", "LARP_LOG_", "LARP_FRAME_WARP"];
 diff --git a/crates/larp-gpu/src/shader_replace.rs b/crates/larp-gpu/src/shader_replace.rs
-index ef128f2..699c8f5 100644
+index 25bcf9c..6bbb7c6 100644
 --- a/crates/larp-gpu/src/shader_replace.rs
 +++ b/crates/larp-gpu/src/shader_replace.rs
-@@ -219,12 +219,20 @@ struct File {
+@@ -219,12 +219,71 @@ struct File {
      /// Its `.interface` file, for a program that does not translate.
      interface: Option<Interface>,
      requires_ray: bool,
@@ -999,12 +1336,63 @@ index ef128f2..699c8f5 100644
 +        .unwrap_or(true)
 +}
 +
++fn parse_skip_replace(nvidia_shadow: Option<&str>, extra: Option<&str>) -> Vec<ReplacementHash> {
++    let mut skipped = Vec::new();
++    if nvidia_shadow.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "skip" | "false")) {
++        skipped.push(SHADOW.0);
++    }
++    if let Some(raw) = extra {
++        for token in raw.split(',') {
++            let trimmed = token.trim().strip_prefix("0x").or_else(|| token.trim().strip_prefix("0X")).unwrap_or(token.trim());
++            let lower = trimmed.to_ascii_lowercase();
++            if let Some(hash) = ReplacementHash::parse(&lower) {
++                if !skipped.contains(&hash) {
++                    skipped.push(hash);
++                }
++            }
++        }
++    }
++    skipped
++}
++
++#[cfg(test)]
++fn replace_skipped_for(key: ReplacementKey, nvidia_shadow: Option<&str>, extra: Option<&str>) -> bool {
++    let list = parse_skip_replace(nvidia_shadow, extra);
++    if !list.contains(&key.0) {
++        return false;
++    }
++    // `LARP_NVIDIA_SHADOW_REPLACE=0` targets only the compute shadow cascade replacement.
++    if key.0 == SHADOW.0 && key.1 != SHADOW.1 {
++        return extra.is_some_and(|raw| parse_skip_replace(None, Some(raw)).contains(&key.0));
++    }
++    true
++}
++
++fn replace_skipped_by_env(key: ReplacementKey) -> bool {
++    static SKIPPED: OnceLock<(bool, Vec<ReplacementHash>)> = OnceLock::new();
++    let (skip_shadow, extra) = SKIPPED.get_or_init(|| {
++        let shadow_off = std::env::var("LARP_NVIDIA_SHADOW_REPLACE")
++            .ok()
++            .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "skip" | "false"));
++        let extra = parse_skip_replace(None, std::env::var("VODKA_RX_SKIP_REPLACE").ok().as_deref());
++        if shadow_off || !extra.is_empty() {
++            tracing::info!(
++                shadow_replace_off = shadow_off,
++                extra_count = extra.len(),
++                "shader replacement skip override active (LARP_NVIDIA_SHADOW_REPLACE / VODKA_RX_SKIP_REPLACE)"
++            );
++        }
++        (shadow_off, extra)
++    });
++    (key == SHADOW && *skip_shadow) || extra.contains(&key.0)
++}
++
  impl File {
      /// Older updaters copied the DXIL but skipped promotion declarations. Check
      /// each register before selecting a replacement or hashing it into the manifest.
-@@ -432,13 +440,20 @@ fn file(hash: &str, stage: &str) -> Option<&'static File> {
-     let base = files().active((ReplacementHash::parse(hash)?, stage), crate::host::shadow_od())?;
-     let miss = larp_shader::emit::sites::missed();
+@@ -440,13 +499,20 @@ fn file(hash: &str, stage: &str) -> Option<&'static File> {
+         return None;
+     }
      let wide = larp_shader::emit::view_heap_limit() == 2_097_151;
 -    let file = match (miss && (base.requires_ray || !base.views.is_empty() || base.heap), wide) {
 -        (true, _) if larp_shader::emit::host_wave64_only() && base.no_ray64[wide as usize].is_some() =>
@@ -1030,9 +1418,22 @@ index ef128f2..699c8f5 100644
      };
      compatible_wave(file).then_some(file)
  }
-@@ -609,6 +624,9 @@ impl Replacements {
+@@ -610,13 +676,22 @@ pub(crate) fn identity() -> [u8; 32] {
+ 
+ impl Replacements {
+     fn needs_sidecar(&self, key: ReplacementKey, guarded: bool) -> bool {
++        if replace_skipped_by_env(key) {
++            return false;
++        }
+         key == SHADOW && guarded && self.files.get(&key).is_some_and(|base| !structured_shadow(&base.bytes))
+     }
+ 
+     /// All lookups (including untranslated programs) and the warm manifest
      /// must agree. A missing or refused sidecar never falls back to -O3.
      fn active(&self, key: ReplacementKey, use_od: bool) -> Option<&File> {
++        if replace_skipped_by_env(key) {
++            return None;
++        }
          let base = self.files.get(&key)?;
 +        if base.no_ray_only && (!larp_shader::emit::sites::missed() || !no_ray_extra_enabled()) {
 +            return None;
@@ -1040,7 +1441,7 @@ index ef128f2..699c8f5 100644
          if base.uses_promoted_bindings() && !larp_shader::emit::promote_bindings_enabled() {
              return None;
          }
-@@ -1001,6 +1019,62 @@ fn read(dir: &Path, bundled: bool) -> Result<Replacements, String> {
+@@ -1009,6 +1084,62 @@ fn read(dir: &Path, bundled: bool) -> Result<Replacements, String> {
          file.no_ray = load_variant(&dir.join("no-ray").join(&name), file, true, &mut refused).map(Box::new);
          file.no_ray_wide = load_variant(&dir.join("no-ray/heap-2097152").join(&name), file, true, &mut refused).map(Box::new);
      }
@@ -1103,7 +1504,7 @@ index ef128f2..699c8f5 100644
      REFUSED.fetch_add(refused, Relaxed);
      tracing::info!(
          folder = %dir.display(),
-@@ -1433,6 +1507,7 @@ fn load_file(path: &Path, bundled: bool) -> Result<(ReplacementKey, File), Strin
+@@ -1441,6 +1572,7 @@ fn load_file(path: &Path, bundled: bool) -> Result<(ReplacementKey, File), Strin
          tuavs: Vec::new(),
          interface: None,
          requires_ray,
@@ -1111,7 +1512,7 @@ index ef128f2..699c8f5 100644
          wide: None,
          no_ray: None,
          no_ray_wide: None, no_ray64: [None, None],
-@@ -2094,7 +2169,7 @@ mod tests {
+@@ -2102,7 +2234,7 @@ mod tests {
                  .join(format!("missing-shadow-{}", std::process::id()))
                  .join("191ecaed66eea3b1.compute.dxil"),
              bytes: vec![byte],
@@ -1120,7 +1521,7 @@ index ef128f2..699c8f5 100644
              digest_set: false,
              bindings: vec![],
              views: vec![],
-@@ -2342,6 +2417,7 @@ mod tests {
+@@ -2350,6 +2482,7 @@ mod tests {
              bindings: Vec::new(),
              fixed_wave: None,
              requires_ray: false,
@@ -1128,6 +1529,25 @@ index ef128f2..699c8f5 100644
              wide: None,
              no_ray: None,
              no_ray_wide: None, no_ray64: [None, None],
+@@ -2408,4 +2541,18 @@ mod tests {
+             assert!(!cbvs.is_empty() && !srvs.is_empty() && !tsrvs.is_empty() && !tuavs.is_empty());
+         }
+     }
++
++    #[test]
++    fn skip_replace_and_nvidia_shadow_override_disable_matching_keys() {
++        let shadow_compute = super::SHADOW;
++        let shadow_pixel = (super::SHADOW.0, "pixel");
++        let other = (ReplacementHash::parse("48e74d16cbfa45e3").unwrap(), "pixel");
++        assert!(!super::replace_skipped_for(shadow_compute, None, None));
++        assert!(!super::replace_skipped_for(shadow_compute, Some("1"), None));
++        assert!(super::replace_skipped_for(shadow_compute, Some("0"), None));
++        assert!(super::replace_skipped_for(shadow_compute, Some("off"), None));
++        assert!(!super::replace_skipped_for(shadow_pixel, Some("0"), None));
++        assert!(super::replace_skipped_for(other, None, Some("0x48E74D16CBFA45E3, bad")));
++        assert!(!super::replace_skipped_for(shadow_compute, None, Some("48e74d16cbfa45e3")));
++    }
+ }
 diff --git a/crates/larp-hle/src/modules/dstorage.rs b/crates/larp-hle/src/modules/dstorage.rs
 index a442ed3..d246497 100644
 --- a/crates/larp-hle/src/modules/dstorage.rs
