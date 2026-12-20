@@ -1,0 +1,144 @@
+name: Build Vodka RX 590 Custom (Win64)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-win64:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - name: Checkout patch repo
+        uses: actions/checkout@v4
+
+      - name: Assemble Vodka 0.8.1 + Legacy vodka-dev (aaa0446) + RX 590 HDD patches
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git config --global core.autocrlf false
+          git config --global core.longpaths true
+
+          git clone --single-branch --branch vodka-dev --depth 10 https://github.com/cgz12345/vodka-legacy.git legacy
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C legacy checkout aaa04468a80e491856aa7397bfd2e31f78ef9524
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          git init vodka-base
+          git -C vodka-base fetch --depth=1 --no-tags https://github.com/skuza-oss/vodka.git da4549a766325faecbd58d7c0b830b1614d2b44b:refs/heads/vodka081
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          python legacy/tools/prepare-vodka081.py --vodka vodka-base --out vodka-candidate --ledger candidate081.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          Push-Location vodka-candidate
+          try {
+            git init -q
+            git apply --check --whitespace=error-all ..\rx590-hdd-deep-mod.patch
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            git apply --whitespace=error-all ..\rx590-hdd-deep-mod.patch
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Remove-Item -Recurse -Force .git
+          } finally {
+            Pop-Location
+          }
+          Write-Host "Applied rx590-hdd-deep-mod.patch cleanly!"
+
+      - name: Fetch FidelityFX SDK headers
+        working-directory: vodka-candidate
+        shell: pwsh
+        run: |
+          ./tools/fetch-ffx.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify custom patch unit tests
+        working-directory: vodka-candidate
+        shell: pwsh
+        run: |
+          cargo test --locked -p larp-shader --lib legacy_mul_add_zero
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-shader --test key
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib frame_generation_
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib ambient::tests::the_passes_compile
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-hle --lib dstorage::store::tests::
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Build Launcher frontend
+        working-directory: vodka-candidate/launcher
+        shell: pwsh
+        run: |
+          pnpm install --frozen-lockfile
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm run build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build release vodka.exe + Wave64 shader-replace + matching vodka-launcher.exe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $date = [DateTimeOffset]::UtcNow.ToString('yyyyMMddHHmmss')
+          $env:VODKA_BUILD_ID = "$($env:GITHUB_SHA.Substring(0,12))-$date"
+          $env:VODKA_BUILD_ID | Set-Content -Encoding ascii BUILD-ID.txt
+          Write-Host "VODKA_BUILD_ID=$($env:VODKA_BUILD_ID)"
+
+          Push-Location vodka-candidate
+          try {
+            cargo build --locked --release -p larp
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+            $digest = (python ../legacy/tools/verify-vodka071-deployment.py --source . --deployment target/shader-replace --fingerprint).Trim()
+            if ($LASTEXITCODE -ne 0 -or $digest -cnotmatch '^[0-9a-f]{64}$') {
+              throw "Invalid shader pack fingerprint: $digest"
+            }
+            $env:VODKA_SHADER_PACK_SHA256 = $digest
+            $digest | Set-Content -Encoding ascii ../SHADER-PACK-SHA256.txt
+            Write-Host "VODKA_SHADER_PACK_SHA256=$digest"
+
+            Set-Location launcher/src-tauri
+            cargo build --locked --release
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Pop-Location
+          }
+
+          python legacy/tools/verify-vodka071-deployment.py --source vodka-candidate --deployment vodka-candidate/target/shader-replace
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Stage drop-in bundle
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path stage | Out-Null
+          Copy-Item vodka-candidate/target/release/vodka.exe stage/vodka.exe
+          Copy-Item vodka-candidate/launcher/src-tauri/target/release/larp-launcher.exe stage/vodka-launcher.exe
+          Copy-Item vodka-candidate/target/shader-replace stage/shader-replace -Recurse
+          Copy-Item BUILD-ID.txt,SHADER-PACK-SHA256.txt,rx590-hdd-deep-mod.patch,README.md stage/
+          Copy-Item legacy/docs/v081-sync.md stage/
+          Copy-Item vodka-candidate/LICENSE stage/
+
+          Write-Host "=== Staged files ==="
+          Get-ChildItem stage | Select-Object Name, Length
+          Write-Host "=== Wave64 no-ray64 shaders staged ==="
+          Get-ChildItem stage/shader-replace -Recurse -Filter "*dxil" | Measure-Object | Select-Object Count
+
+      - name: Upload vodka-rx590-custom-win64 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: vodka-rx590-custom-win64
+          path: stage
+          retention-days: 14
