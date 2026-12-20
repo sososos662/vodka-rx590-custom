@@ -35,6 +35,7 @@ jobs:
           python legacy/tools/prepare-vodka081.py --vodka vodka-base --out vodka-candidate --ledger candidate081.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+          python -c "p='rx590-hdd-deep-mod.patch'; b=open(p,'rb').read().replace(b'\r\n',b'\n'); open(p,'wb').write(b)"
           Push-Location vodka-candidate
           try {
             git init -q
