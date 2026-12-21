@@ -2106,7 +2106,7 @@ index ce11462..2eaaad5 100644
  /// The ten class bits are sNaN, qNaN, -inf, -normal, -subnormal, -0,
  /// +0, +subnormal, +normal and +inf, in that order.
  pub(super) fn emit_float_class(
-@@ -2378,6 +2400,128 @@ pub(super) fn lane_uniform(p: &Program, st: &Structured, all: &[bool]) -> HashSe
+@@ -2378,6 +2400,125 @@ pub(super) fn lane_uniform(p: &Program, st: &Structured, all: &[bool]) -> HashSe
      same
  }
  
@@ -2147,20 +2147,17 @@ index ce11462..2eaaad5 100644
 +                    let reads_dst = matches!(
 +                        name,
 +                        "v_fmac_f32" | "v_mac_f32" | "v_fmac_f16" | "v_mac_f16" | "v_swap_b32" | "v_swap_b16"
-+                    ) || name.starts_with("v_dot");
++                    ) || name.starts_with("v_dot") || super::made::partial(name);
 +                    let mut ops = v.src.clone();
 +                    if reads_dst && let Some(dst) = v.dst {
 +                        ops.push(dst);
 +                    }
 +                    ops.iter().all(|op| match *op {
-+                        Operand::Vector { reg, .. } => {
-+                            let read: Vec<Value> = inst
-+                                .reads
-+                                .iter()
-+                                .filter(|r| matches!(r.0, Reg::V(x) if x >= reg))
-+                                .map(|r| r.1)
-+                                .collect();
-+                            !read.is_empty() && read.iter().all(|x| same.contains(x))
++                        Operand::Vector { reg, dwords } => {
++                            (0..dwords.max(1)).all(|k| {
++                                inst.read(Reg::V(reg.saturating_add(k)))
++                                    .is_some_and(|x| same.contains(&x))
++                            })
 +                        }
 +                        Operand::Scalar { code, dwords } if code != NULL => {
 +                            code != EXEC
@@ -2189,12 +2186,12 @@ index ce11462..2eaaad5 100644
 +                        _ => false,
 +                    };
 +                    let scalars_ok = inst.reads.iter().all(|&(r, x)| match r {
-+                        Reg::S(c) => c != EXEC && c != EXEC + 1 && (!is_mask(x) || same.contains(&x)),
++                        Reg::S(c) if c != EXEC && c != EXEC + 1 => !is_mask(x) || same.contains(&x),
 +                        _ => true,
 +                    });
 +                    let addr_ok = if *offen || *idxen {
 +                        match *addr {
-+                            Operand::Vector { reg, dwords } => (0..dwords).all(|k| {
++                            Operand::Vector { reg, dwords } => (0..dwords.max(1)).all(|k| {
 +                                inst.read(Reg::V(reg.saturating_add(k)))
 +                                    .is_some_and(|x| same.contains(&x))
 +                            }),
@@ -2209,11 +2206,11 @@ index ce11462..2eaaad5 100644
 +                    if name.starts_with("global_load_") && !lds =>
 +                {
 +                    let scalars_ok = inst.reads.iter().all(|&(r, x)| match r {
-+                        Reg::S(c) => c != EXEC && c != EXEC + 1 && (!is_mask(x) || same.contains(&x)),
++                        Reg::S(c) if c != EXEC && c != EXEC + 1 => !is_mask(x) || same.contains(&x),
 +                        _ => true,
 +                    });
 +                    let addr_ok = match *addr {
-+                        Some(Operand::Vector { reg, dwords }) => (0..dwords).all(|k| {
++                        Some(Operand::Vector { reg, dwords }) => (0..dwords.max(1)).all(|k| {
 +                            inst.read(Reg::V(reg.saturating_add(k)))
 +                                .is_some_and(|x| same.contains(&x))
 +                        }),
@@ -2235,7 +2232,7 @@ index ce11462..2eaaad5 100644
  /// VGPR values made of scalars ([`scalar_made`]).
  #[derive(Default)]
  struct Made {
-@@ -4579,6 +4723,15 @@ impl<'a> Lower<'a> {
+@@ -4579,6 +4720,15 @@ impl<'a> Lower<'a> {
                  "v_cmp_class_f32" | "v_cmp_class_f16" | "v_cmpx_class_f32" | "v_cmpx_class_f16"
              )
          });
@@ -2251,7 +2248,7 @@ index ce11462..2eaaad5 100644
          Lower {
              s,
              mesh_emu,
-@@ -4663,11 +4816,7 @@ impl<'a> Lower<'a> {
+@@ -4663,11 +4813,7 @@ impl<'a> Lower<'a> {
              local: exchange.is_some() && LOCAL_WAVES.get(),
              local_ok: false,
              local_any: LOCAL_ANY.get(),
@@ -2264,7 +2261,7 @@ index ce11462..2eaaad5 100644
              joined_alike_memo: std::cell::RefCell::new(HashMap::new()),
              split_join_needed: false,
              alike: if exchange.as_ref().is_none_or(|e| !e.1) && !LOCAL_WAVES.get() { alike } else { None },
-@@ -11752,9 +11901,15 @@ impl<'a> Lower<'a> {
+@@ -11752,9 +11898,15 @@ impl<'a> Lower<'a> {
                  self.x.p.blocks[b].insts.iter().any(writes)
              });
              if per_lane {
@@ -2283,7 +2280,7 @@ index ce11462..2eaaad5 100644
              }
              addr = self.s.m.bin(c, Bin::Add, addr, d);
          }
-@@ -15489,6 +15644,21 @@ impl<'a> Lower<'a> {
+@@ -15489,6 +15641,21 @@ impl<'a> Lower<'a> {
                      }),
                      _ => self.exchange.is_some(),
                  };
@@ -2305,7 +2302,7 @@ index ce11462..2eaaad5 100644
                  if alike && self.alike.is_some() && v.dpp.is_none() && v.sdwa.is_none() {
                      // Every lane of the console wave holds the same there (`alike`), inside
                      // EXEC or not. Optionally keep that fact visible to the host compiler.
-@@ -21642,6 +21812,34 @@ pub(super) mod int_image_load_tests {
+@@ -21642,6 +21809,34 @@ pub(super) mod int_image_load_tests {
              "v_fmac_f32 reading per-lane accumulator v0 must not be marked uniform"
          );
      }
