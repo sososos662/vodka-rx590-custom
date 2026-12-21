@@ -16,7 +16,7 @@ jobs:
       - name: Checkout patch repo
         uses: actions/checkout@v4
 
-      - name: Assemble Vodka 0.8.1 + Legacy 0.8.10 (3d62898) + RX 590 V5.1 Polaris FastMesh (0% Cache Rebuild) + Crystal 720p Mod
+      - name: Assemble Vodka 0.8.1 + Legacy 0.8.10 (46ea0d58) + RX 590 V6 True FastMesh Breakthrough + Polaris L1 Direct
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -25,7 +25,7 @@ jobs:
 
           git clone --single-branch --branch vodka-dev --depth 30 https://github.com/cgz12345/vodka-legacy.git legacy
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          git -C legacy checkout 3d6289895650a88d9d88827d4c1ee025b8b8a058
+          git -C legacy checkout 46ea0d58005efdf7bacd12ff7a5d368940028878
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           git init vodka-base
@@ -51,7 +51,7 @@ jobs:
           } finally {
             Pop-Location
           }
-          Write-Host "Applied rx590-hdd-deep-mod.patch (V5.1 Polaris FastMesh + 0% Cache Rebuild + Crystal 720p) cleanly!"
+          Write-Host "Applied rx590-hdd-deep-mod.patch (V6 True FastMesh Breakthrough + 46ea0d58 + Polaris L1 Direct) cleanly!"
 
       - name: Fetch FidelityFX SDK headers
         working-directory: vodka-candidate
@@ -65,6 +65,8 @@ jobs:
         shell: pwsh
         run: |
           cargo test --locked -p larp-shader --lib legacy_mul_add_zero
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-shader --lib lane_uniform_mesh_vs_propagates_mesh_group_seed_and_rejects_per_lane
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-shader --test key gcn_float_cache_tracks_wave_range_and_policy
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -84,7 +86,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-gpu --lib pipeline::host::tests::mesh_helper_unpromoted_disables_promotions_in_scope
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib pipeline::host::tests::mesh_fast_interface_compatible_accepts_subsets_and_rejects_mismatches
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-gpu --lib mesh_emu::tests::fast_indirect_never_reduces_original_group_capacity
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib wide_fast_cap_
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p larp-gpu --lib dlss::tests::series_s_native_requires_checked_pools_a_pc_upscaler_and_an_exact_supported_output
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

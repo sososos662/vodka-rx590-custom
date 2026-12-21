@@ -495,7 +495,7 @@ index 84560fb..eba5cc5 100644
      fn wait_value(&self, target: u64) {
          if self.completed() >= target {
 diff --git a/crates/larp-gpu/src/draw.rs b/crates/larp-gpu/src/draw.rs
-index 42dcb05..dca5dfc 100644
+index 61412cb..3960b16 100644
 --- a/crates/larp-gpu/src/draw.rs
 +++ b/crates/larp-gpu/src/draw.rs
 @@ -9140,7 +9140,10 @@ impl State {
@@ -718,7 +718,7 @@ index 42dcb05..dca5dfc 100644
          count_base: u64,
          count_off: u32,
          has_count: u32,
-@@ -10828,7 +10906,7 @@ impl State {
+@@ -10829,7 +10907,7 @@ impl State {
          self.sync_mesh_emu_flush(list);
          let slot = bufs.next_slot();
          let l = &list.list;
@@ -727,7 +727,7 @@ index 42dcb05..dca5dfc 100644
          let ind_before = list.mesh_emu_take_indirect(slot.index);
          let out_before = list.mesh_emu_take_output(slot.index);
          let ib_before = list.mesh_emu_take_compact(slot.index);
-@@ -10838,7 +10916,7 @@ impl State {
+@@ -10839,7 +10917,7 @@ impl State {
              (&slot.compact, ib_before, D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
          ]);
          let (base, map) = if single {
@@ -736,7 +736,7 @@ index 42dcb05..dca5dfc 100644
          } else {
              let map_before = list.mesh_emu_take_slot_map(slot.index);
              crate::mesh_emu::transition(l, &slot.slot_map, map_before, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-@@ -10846,7 +10924,7 @@ impl State {
+@@ -10847,7 +10925,7 @@ impl State {
          };
          unsafe {
              if single {
@@ -745,11 +745,12 @@ index 42dcb05..dca5dfc 100644
                  l.SetComputeRootSignature(&bufs.prep_fast_root);
                  l.SetPipelineState(&bufs.prep_fast_pso);
                  l.SetComputeRoot32BitConstants(0, 4, prep.as_ptr().cast(), 0);
-@@ -10996,13 +11074,30 @@ impl State {
+@@ -10997,13 +11075,30 @@ impl State {
          };
          let limit = crate::mesh_emu::indirect_chunk_limit();
          let split = safe_max == 1 && (!emu.info.reads_group_id || emu.cs_base_param.is_some()) && emu.batch_safe && limit > 1;
 -        if !split
++        let counter_res = counter.as_ref().map(|(c, _)| &c.buffer);
 +        let fast_split_ok = split && single_fast && crate::mesh_emu::fast_indirect_split_enabled();
 +        if (!split || fast_split_ok)
              && let Some(fast) = emu.fast.as_ref()
@@ -757,14 +758,13 @@ index 42dcb05..dca5dfc 100644
              && (single_fast || (emu.cs_base_param.is_some() && emu.cs_map_param.is_some()))
              && let Some(fast_cap) = crate::mesh_emu::indirect_fast_cap(cap, bufs.fast_group_cap(&emu.info))
          {
--            return self.execute_indirect_mesh_fast(list, p, emu, fast, bufs, args_base, args_off, fast_cap, safe_max, stride, count_base, count_off, has_count);
-+            let counter_res = counter.as_ref().map(|(c, _)| &c.buffer);
+-            return self.execute_indirect_mesh_fast(list, p, emu, fast, bufs, args_base, args_off, fast_cap, safe_max, stride, count_base, count_off, has_count, false);
 +            if fast_split_ok {
 +                let chunks = crate::mesh_emu::fast_indirect_chunks(cap, fast_cap, limit);
 +                for chunk_base in crate::mesh_emu::indirect_chunk_bases(fast_cap, chunks > 1).take(chunks) {
 +                    if !self.execute_indirect_mesh_fast(
 +                        list, p, emu, fast, bufs, &args.buffer, args_base, args_off,
-+                        fast_cap, chunk_base, safe_max, stride, counter_res, count_base, count_off, has_count,
++                        fast_cap, chunk_base, safe_max, stride, counter_res, count_base, count_off, has_count, false,
 +                    ) {
 +                        return false;
 +                    }
@@ -773,13 +773,26 @@ index 42dcb05..dca5dfc 100644
 +            }
 +            return self.execute_indirect_mesh_fast(
 +                list, p, emu, fast, bufs, &args.buffer, args_base, args_off,
-+                fast_cap, 0, safe_max, stride, counter_res, count_base, count_off, has_count,
++                fast_cap, 0, safe_max, stride, counter_res, count_base, count_off, has_count, false,
 +            );
          }
          let batching = crate::mesh_emu::batch_enabled();
          // Compact preparation uses its fourth constant for the direct count.
+@@ -11031,8 +11126,10 @@ impl State {
+             if let Some(groups) =
+                 crate::mesh_emu::wide_fast_cap(fast.indices_only, groups, dispatches, fast_cap)
+             {
+-                return self.execute_indirect_mesh_fast(list, p, emu, fast, bufs, args_base, args_off,
+-                    groups, safe_max, stride, count_base, count_off, has_count, true);
++                return self.execute_indirect_mesh_fast(
++                    list, p, emu, fast, bufs, &args.buffer, args_base, args_off,
++                    groups, 0, safe_max, stride, counter_res, count_base, count_off, has_count, true,
++                );
+             }
+         }
+ 
 diff --git a/crates/larp-gpu/src/mesh_emu.rs b/crates/larp-gpu/src/mesh_emu.rs
-index d4e5479..a9faf93 100644
+index e4cbd2a..817bb5a 100644
 --- a/crates/larp-gpu/src/mesh_emu.rs
 +++ b/crates/larp-gpu/src/mesh_emu.rs
 @@ -511,6 +511,34 @@ pub(crate) fn scoped_barriers_enabled() -> bool {
@@ -817,7 +830,7 @@ index d4e5479..a9faf93 100644
  fn batch_args_barrier(list: &ID3D12GraphicsCommandList, items: &[PendingMeshDraw]) {
      if scoped_barriers_enabled() {
          let mut resources: [Option<&ID3D12Resource>; 8] = [None; 8];
-@@ -640,6 +668,25 @@ pub(crate) fn indirect_fast_cap(baseline: u32, fast: u32) -> Option<u32> {
+@@ -645,6 +673,25 @@ pub(crate) fn indirect_fast_cap(baseline: u32, fast: u32) -> Option<u32> {
      (baseline != 0 && fast >= baseline).then_some(fast)
  }
  
@@ -840,10 +853,10 @@ index d4e5479..a9faf93 100644
 +    (target.div_ceil(fast_cap) as usize).clamp(1, limit)
 +}
 +
- pub(crate) fn fast_index_capacity(bytes: u64, max_primitives: u32, cap: u32) -> u32 {
-     let stride = u64::from(max_primitives) * 12;
-     if stride == 0 {
-@@ -1779,8 +1826,13 @@ fn create_buffers(h: &Host) -> Option<Buffers> {
+ /// Reuse the existing one-dispatch VS-recompute path only when it covers
+ /// exactly the same group range as the ordinary wide batch. A smaller
+ /// index or output buffer would otherwise silently drop visible geometry.
+@@ -1797,8 +1844,13 @@ fn create_buffers(h: &Host) -> Option<Buffers> {
      let fast = fast_enabled();
      let mut compact_size = COMPACT_FALLBACK_SIZES[0];
      'sizes: for size in candidates {
@@ -857,7 +870,7 @@ index d4e5479..a9faf93 100644
          } else if size >= (8 << 20) {
              COMPACT_FALLBACK_SIZES[0]
          } else if size >= (4 << 20) {
-@@ -1788,7 +1840,6 @@ fn create_buffers(h: &Host) -> Option<Buffers> {
+@@ -1806,7 +1858,6 @@ fn create_buffers(h: &Host) -> Option<Buffers> {
          } else {
              COMPACT_FALLBACK_SIZES[2]
          };
@@ -865,7 +878,7 @@ index d4e5479..a9faf93 100644
          for count in mesh_ring_candidates(ring) {
              if !mesh_pool_allowed(size, compact_size, count, memory) {
                  tracing::warn!(output_mb = size >> 20, ring = count, "mesh emulation scratch exceeds memory allowance; trying a smaller pool");
-@@ -2648,6 +2699,11 @@ mod tests {
+@@ -2666,6 +2717,11 @@ mod tests {
          assert_eq!(fast_index_capacity(2 << 20, 64, 128), 128);
          assert_eq!(fast_index_capacity(128 * 12, 1, 128), 128);
          assert_eq!(fast_index_capacity(128 * 12 - 1, 1, 128), 127);
@@ -1050,7 +1063,7 @@ index f169c01..bd7397a 100644
 +    }
  }
 diff --git a/crates/larp-gpu/src/pipeline/host.rs b/crates/larp-gpu/src/pipeline/host.rs
-index d1ea540..40c82f5 100644
+index 28acf4d..ec62ce6 100644
 --- a/crates/larp-gpu/src/pipeline/host.rs
 +++ b/crates/larp-gpu/src/pipeline/host.rs
 @@ -8,7 +8,7 @@
@@ -1062,7 +1075,7 @@ index d1ea540..40c82f5 100644
  use std::sync::{Arc, LazyLock, OnceLock, RwLock};
  
  use larp_shader::emit::{ROOT_CBV_SPACE, SAMPLER_SPACE, USER_DATA_SPACE};
-@@ -24,6 +24,138 @@ use crate::host::host;
+@@ -24,6 +24,135 @@ use crate::host::host;
  #[path = "compiler_guard.rs"]
  pub(crate) mod compiler_guard;
  
@@ -1118,8 +1131,7 @@ index d1ea540..40c82f5 100644
 +/// Opt-in Polaris/GCN fast-path (`VODKA_RX_MESH_FAST_NO_GS=1`): omits the
 +/// `mesh_position_guard_gs` Geometry Shader on `FastMeshPipeline` so vertices
 +/// stream directly VS -> Rasterizer without hitting Polaris's slow off-chip GS
-+/// ring buffer, while keeping `LARP_MESH_EMU_GUARD_POS` untouched (zero VSH2
-+/// shader cache invalidation).
++/// ring buffer, while keeping `LARP_MESH_EMU_GUARD_POS` untouched.
 +fn mesh_fast_no_gs_requested(value: Option<&str>) -> bool {
 +    value.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on"))
 +}
@@ -1145,7 +1157,7 @@ index d1ea540..40c82f5 100644
 +static MESH_PRUNED_ACCEPTED: AtomicU64 = AtomicU64::new(0);
 +
 +fn log_mesh_fast_milestone(candidates: u64) {
-+    if matches!(candidates, 1 | 25 | 100 | 250 | 500 | 1000 | 1500 | 2000 | 3000) {
++    if matches!(candidates, 1 | 25 | 100 | 250 | 500 | 1000 | 1500 | 2000 | 3000 | 5000 | 10000) {
 +        tracing::info!(
 +            candidates,
 +            accepted = MESH_FAST_ACCEPTED.load(Relaxed),
@@ -1163,10 +1175,8 @@ index d1ea540..40c82f5 100644
 +/// Runs a mesh-emulation helper translation (`FastMeshPipeline` VS/CS, output
 +/// pruning, depth packing, fused index) with binding promotions disabled so its
 +/// root interface matches `LeanStages::All` (`ms_translated.host`), WITHOUT
-+/// touching `shader_cache.rs` (which is hashed into `source_stamp` and would
-+/// invalidate the entire 85k-shader VSH2 cache). If the disk cache holds a
-+/// stale promoted entry from an earlier run, falls back to a memoized direct
-+/// unpromoted translation.
++/// touching `shader_cache.rs`. If the disk cache holds a stale promoted entry
++/// from an earlier run, falls back to a memoized direct unpromoted translation.
 +fn mesh_helper_unpromoted<E: std::fmt::Display>(
 +    ms_hash: &str,
 +    ps_dxil: Option<&[u8]>,
@@ -1176,7 +1186,7 @@ index d1ea540..40c82f5 100644
 +    direct: impl FnOnce() -> Result<larp_shader::emit::HostShader, E>,
 +) -> Result<larp_shader::emit::HostShader, String> {
 +    larp_shader::emit::with_promote_cbvs_disabled(|| match cached() {
-+        Ok(shader) if !shader.has_promotions() && mesh_fast_interface_matches(expected, &shader) => Ok(shader),
++        Ok(shader) if !shader.has_promotions() && mesh_fast_interface_compatible(expected, &shader) => Ok(shader),
 +        Ok(_) => {
 +            static MEMO: LazyLock<RwLock<HashMap<(String, u64, u8), Result<larp_shader::emit::HostShader, String>>>> =
 +                LazyLock::new(|| RwLock::new(HashMap::new()));
@@ -1201,7 +1211,49 @@ index d1ea540..40c82f5 100644
  /// A stream's graphics state, owned (the title's stream lives only for the
  /// creation call). Subobjects the stream leaves out keep D3D12's defaults.
  pub(crate) struct GraphicsState {
-@@ -1876,15 +2008,24 @@ impl HostPipeline {
+@@ -980,6 +1109,41 @@ fn mesh_fast_interface_matches(a: &larp_shader::emit::HostShader, b: &larp_shade
+         && a.packed_shifts == b.packed_shifts
+ }
+ 
++/// D3D12-safe subset compatibility check for specialized `FastMeshPipeline`
++/// stages (`vs` / `indices_only` `cs`) bound against `superset`'s root
++/// signature and descriptor plan (`ms_translated.host`). Dead-code elimination
++/// in VS or indices-only CS can legitimately drop vertex-only or index-only
++/// bindings; as long as every register, user-data dword, static-sampler prefix,
++/// and view requirement in `sub` is covered identically by `superset`, D3D12
++/// allows unused root parameters.
++fn mesh_fast_interface_compatible(
++    superset: &larp_shader::emit::HostShader,
++    sub: &larp_shader::emit::HostShader,
++) -> bool {
++    sub.user_data_dwords() <= superset.user_data_dwords()
++        && sub.user_data.iter().all(|u| superset.user_data.contains(u))
++        && sub.root_cbvs.iter().all(|s| superset.root_cbvs.contains(s))
++        && sub.root_srvs.iter().all(|s| superset.root_srvs.contains(s))
++        && sub.root_uavs.iter().all(|s| superset.root_uavs.contains(s))
++        && superset.samplers.starts_with(&sub.samplers)
++        && superset.static_samplers.starts_with(&sub.static_samplers)
++        && sub.root_indexed_views.iter().all(|v| superset.root_indexed_views.contains(v))
++        && sub.half_views.iter().all(|v| superset.half_views.contains(v))
++        && sub.slot_views.iter().all(|&(slot, entry)| {
++            superset.slot_views.contains(&(slot, entry))
++                || superset.slot_views.contains(&(slot, larp_shader::emit::EVERY_ENTRY))
++        })
++        && superset.promoted_cbvs == sub.promoted_cbvs
++        && superset.promoted_srvs == sub.promoted_srvs
++        && superset.promoted_table_srvs == sub.promoted_table_srvs
++        && superset.promoted_bundle == sub.promoted_bundle
++        && superset.promoted_samplers == sub.promoted_samplers
++        && superset.promoted_table_uavs == sub.promoted_table_uavs
++        && superset.raw_uav_shift_base == sub.raw_uav_shift_base
++        && (!sub.root_srvs.contains(&larp_shader::emit::SLOT_TABLES)
++            || superset.packed_shifts == sub.packed_shifts)
++}
++
+ /// Compute + unpack-VS pipeline state for a mesh shader emulated on GPUs
+ /// without hardware mesh shaders (`LARP_MESH_EMULATION=1`).
+ pub(crate) struct FusedMeshPipeline {
+@@ -1877,15 +2041,24 @@ impl HostPipeline {
                  {
                      return None;
                  }
@@ -1229,7 +1281,7 @@ index d1ea540..40c82f5 100644
                  tracing::info!(?shaders, depth_only = ps_dxil.is_none(), "mesh output pruning enabled for pipeline");
                  Some(pso)
              })();
-@@ -2031,14 +2172,21 @@ impl HostPipeline {
+@@ -2032,14 +2205,21 @@ impl HostPipeline {
                      || stages.len() != 1 || ps_dxil.is_some() || g.targets.NumRenderTargets != 0
                      || ms_translated.replaced || quad_stage.is_some() || crate::mesh_emu::fast_enabled()
                  { return None; }
@@ -1255,7 +1307,7 @@ index d1ea540..40c82f5 100644
                  let packed_cs = create_cs(&cs.dxil).ok()?;
                  gfx_desc.VS = D3D12_SHADER_BYTECODE { pShaderBytecode: vs.as_ptr().cast(), BytecodeLength: vs.len() };
                  let name = super::blobs::name("mesh-emu-depth-packed-gfx", &gfx_root_blob, &[&vs], &blob_state);
-@@ -2061,9 +2209,9 @@ impl HostPipeline {
+@@ -2062,9 +2242,9 @@ impl HostPipeline {
                      return None;
                  }
                  let mut vs = larp_shader::emit::unpack_vertex_shader_indexed(&emu_meta, ps_dxil).ok()?;
@@ -1268,7 +1320,7 @@ index d1ea540..40c82f5 100644
                  gfx_desc.VS = D3D12_SHADER_BYTECODE {
                      pShaderBytecode: vs.as_ptr().cast(),
                      BytecodeLength: vs.len(),
-@@ -2083,11 +2231,16 @@ impl HostPipeline {
+@@ -2084,11 +2264,16 @@ impl HostPipeline {
                  {
                      return None;
                  }
@@ -1289,7 +1341,7 @@ index d1ea540..40c82f5 100644
                  let cs_ib_param = cs_params.len() as u32;
                  cs_params.push(D3D12_ROOT_PARAMETER1 {
                      ParameterType: D3D12_ROOT_PARAMETER_TYPE_UAV,
-@@ -2127,45 +2280,121 @@ impl HostPipeline {
+@@ -2128,45 +2313,155 @@ impl HostPipeline {
                  {
                      return None;
                  }
@@ -1310,13 +1362,13 @@ index d1ea540..40c82f5 100644
 -                    Err(_) => (crate::shader_cache::mesh_vertex_shader(&ms_shader.container, &emu_meta, ps_dxil, false).ok()?, false),
 +                    Err(e) if crate::mesh_emu::fast_requires_minimal() => {
 +                        let n = MESH_FAST_REJ_VS.fetch_add(1, Relaxed);
-+                        if n < 3 {
++                        if n < 5 {
 +                            tracing::info!(shader = %ms_shader.hash, error = %e, "mesh fast rejected: indexed VS translation failed");
 +                        }
 +                        log_mesh_fast_milestone(cand);
 +                        return None;
 +                    }
-+                    Err(_) => match mesh_helper_unpromoted(
++                    Err(e_idx) => match mesh_helper_unpromoted(
 +                        &ms_shader.hash,
 +                        ps_dxil,
 +                        5,
@@ -1327,26 +1379,48 @@ index d1ea540..40c82f5 100644
 +                        Ok(vs) => (vs, false),
 +                        Err(e) => {
 +                            let n = MESH_FAST_REJ_VS.fetch_add(1, Relaxed);
-+                            if n < 3 {
-+                                tracing::info!(shader = %ms_shader.hash, error = %e, "mesh fast rejected: corner VS translation failed");
++                            if n < 5 {
++                                tracing::info!(shader = %ms_shader.hash, indexed_err = %e_idx, corner_err = %e, "mesh fast rejected: VS translation failed");
 +                            }
 +                            log_mesh_fast_milestone(cand);
 +                            return None;
 +                        }
 +                    },
                  };
-                 if !mesh_fast_interface_matches(&ms_translated.host, &vs) {
+-                if !mesh_fast_interface_matches(&ms_translated.host, &vs) {
++                if !mesh_fast_interface_compatible(&ms_translated.host, &vs) {
 +                    let n = MESH_FAST_REJ_IFACE.fetch_add(1, Relaxed);
-+                    if n < 3 {
-+                        tracing::info!(shader = %ms_shader.hash, "mesh fast rejected: VS root interface mismatch");
++                    if n < 5 {
++                        tracing::info!(
++                            shader = %ms_shader.hash,
++                            sup_ud = ms_translated.host.user_data_dwords(),
++                            sub_ud = vs.user_data_dwords(),
++                            sup_cbvs = ms_translated.host.root_cbvs.len(),
++                            sub_cbvs = vs.root_cbvs.len(),
++                            sup_srvs = ms_translated.host.root_srvs.len(),
++                            sub_srvs = vs.root_srvs.len(),
++                            sup_samp = ms_translated.host.static_samplers.len(),
++                            sub_samp = vs.static_samplers.len(),
++                            "mesh fast rejected: VS root interface incompatible"
++                        );
 +                    }
 +                    log_mesh_fast_milestone(cand);
                      return None;
                  }
 -                let mut validator = Validator::load(Validator::default_path().as_deref()).ok()?;
                  let compatible = |cs: &larp_shader::emit::HostShader| {
-                     mesh_fast_interface_matches(&ms_translated.host, cs)
-                         && cs.mesh_emu.as_ref() == Some(&emu_meta)
+-                    mesh_fast_interface_matches(&ms_translated.host, cs)
+-                        && cs.mesh_emu.as_ref() == Some(&emu_meta)
++                    mesh_fast_interface_compatible(&ms_translated.host, cs)
++                        && cs.mesh_emu.as_ref().is_some_and(|m| {
++                            m.threads == emu_meta.threads
++                                && m.max_vertices == emu_meta.max_vertices
++                                && m.max_primitives == emu_meta.max_primitives
++                                && m.vertex_dwords == emu_meta.vertex_dwords
++                                && m.prim_dwords == emu_meta.prim_dwords
++                                && m.prim_outputs == emu_meta.prim_outputs
++                                && (!m.reads_group_id || emu_meta.reads_group_id)
++                        })
                  };
                  let minimal = if indexed {
 -                    crate::shader_cache::mesh_indices_shader(&ms_shader.container, true).ok()
@@ -1367,7 +1441,10 @@ index d1ea540..40c82f5 100644
                  } else { None };
                  let indices_only = minimal.is_some();
                  if crate::mesh_emu::fast_requires_minimal() && !indices_only {
-+                    MESH_FAST_REJ_CS.fetch_add(1, Relaxed);
++                    let n = MESH_FAST_REJ_CS.fetch_add(1, Relaxed);
++                    if n < 5 {
++                        tracing::info!(shader = %ms_shader.hash, "mesh fast rejected: minimal indices_only CS unavailable");
++                    }
 +                    log_mesh_fast_milestone(cand);
                      return None;
                  }
@@ -1385,17 +1462,26 @@ index d1ea540..40c82f5 100644
 +                            || crate::shader_cache::mesh_indices_shader(&ms_shader.container, false),
 +                            || emit::translate_mesh_index_only(&ms_shader.container),
 +                        ).ok() else {
-+                            MESH_FAST_REJ_CS.fetch_add(1, Relaxed);
++                            let n = MESH_FAST_REJ_CS.fetch_add(1, Relaxed);
++                            if n < 5 {
++                                tracing::info!(shader = %ms_shader.hash, "mesh fast rejected: index-only CS translation failed");
++                            }
 +                            log_mesh_fast_milestone(cand);
 +                            return None;
 +                        };
 +                        if !compatible(&cs) {
-+                            MESH_FAST_REJ_IFACE.fetch_add(1, Relaxed);
++                            let n = MESH_FAST_REJ_IFACE.fetch_add(1, Relaxed);
++                            if n < 5 {
++                                tracing::info!(shader = %ms_shader.hash, "mesh fast rejected: index-only CS interface incompatible");
++                            }
 +                            log_mesh_fast_milestone(cand);
 +                            return None;
 +                        }
 +                        if !validate_mesh_dxil(&mut cs.dxil) {
-+                            MESH_FAST_REJ_VALID.fetch_add(1, Relaxed);
++                            let n = MESH_FAST_REJ_VALID.fetch_add(1, Relaxed);
++                            if n < 5 {
++                                tracing::info!(shader = %ms_shader.hash, "mesh fast rejected: index-only CS dxil validation failed");
++                            }
 +                            log_mesh_fast_milestone(cand);
 +                            return None;
 +                        }
@@ -1407,7 +1493,10 @@ index d1ea540..40c82f5 100644
 -                    let mut gs = emit::mesh_position_guard_gs(&vs.dxil, ps_dxil).ok()?;
 -                    validator.validate(&mut gs).ok()?;
 +                if !validate_mesh_dxil(&mut vs.dxil) {
-+                    MESH_FAST_REJ_VALID.fetch_add(1, Relaxed);
++                    let n = MESH_FAST_REJ_VALID.fetch_add(1, Relaxed);
++                    if n < 5 {
++                        tracing::info!(shader = %ms_shader.hash, "mesh fast rejected: VS dxil validation failed");
++                    }
 +                    log_mesh_fast_milestone(cand);
 +                    return None;
 +                }
@@ -1426,14 +1515,17 @@ index d1ea540..40c82f5 100644
                      Some(gs)
                  } else { None };
                  let descriptor = |kind, register, visibility| D3D12_ROOT_PARAMETER1 {
-@@ -2243,8 +2472,14 @@ impl HostPipeline {
+@@ -2244,8 +2539,17 @@ impl HostPipeline {
                      ..Default::default()
                  };
                  let name = super::blobs::name("mesh-fast-gfx", &gfx_blob, &[&vs.dxil, ps_dxil.unwrap_or(&[]), guard_gs.as_deref().unwrap_or(&[])], &blob_state);
 -                let gfx_pso = make_emu_gfx(&gfx_root, &gfx_desc, "mesh-fast-gfx", &name).ok()?;
 -                tracing::info!(shader = %ms_shader.hash, indexed, indices_only, guarded = guard_positions, "mesh fast pipeline accepted");
 +                let Some(gfx_pso) = make_emu_gfx(&gfx_root, &gfx_desc, "mesh-fast-gfx", &name).ok() else {
-+                    MESH_FAST_REJ_PSO.fetch_add(1, Relaxed);
++                    let n = MESH_FAST_REJ_PSO.fetch_add(1, Relaxed);
++                    if n < 5 {
++                        tracing::info!(shader = %ms_shader.hash, indexed, indices_only, "mesh fast rejected: D3D12 GFX PSO creation failed");
++                    }
 +                    log_mesh_fast_milestone(cand);
 +                    return None;
 +                };
@@ -1442,8 +1534,8 @@ index d1ea540..40c82f5 100644
 +                tracing::info!(shader = %ms_shader.hash, indexed, indices_only, guarded = use_guard_gs, "mesh fast pipeline accepted");
                  Some(FastMeshPipeline {
                      cs_pso, cs_root, cs_ib_param, gfx_pso, gfx_root,
-                     gfx_stages: bound, gfx_srv_param, gfx_base_param, gfx_map_param, indexed,
-@@ -3591,6 +3826,7 @@ mod tests {
+                     gfx_stages: bound, gfx_srv_param, gfx_base_param, gfx_map_param, indexed, indices_only,
+@@ -3592,6 +3896,7 @@ mod tests {
              stage,
              hash: hash.to_owned(),
              ambient_role: OnceLock::new(),
@@ -1451,7 +1543,7 @@ index d1ea540..40c82f5 100644
              cull: false,
              container: Vec::new(),
              builder_spilled: OnceLock::new(),
-@@ -4424,4 +4660,22 @@ mod tests {
+@@ -4425,4 +4730,51 @@ mod tests {
          };
          assert_ne!(k1, k14);
      }
@@ -1473,6 +1565,35 @@ index d1ea540..40c82f5 100644
 +        });
 +        assert!(!observed, "emulated mesh FastMesh/pruned translations must match LeanStages::All unpromoted bindings");
 +    }
++
++    #[test]
++    fn mesh_fast_interface_compatible_accepts_subsets_and_rejects_mismatches() {
++        let base = binding_stage(false).translated().host.clone();
++        let mut sup = base.clone();
++        sup.root_cbvs = vec![1, 2];
++        sup.root_srvs = vec![3, 4];
++        sup.samplers = vec![[1, 2, 3, 4], [5, 6, 7, 8]];
++        sup.slot_views = vec![(1, 0), (2, larp_shader::emit::EVERY_ENTRY)];
++
++        let mut sub = sup.clone();
++        sub.root_cbvs = vec![1];
++        sub.root_srvs = vec![4];
++        sub.samplers = vec![[1, 2, 3, 4]];
++        sub.slot_views = vec![(2, 7)];
++        assert!(mesh_fast_interface_compatible(&sup, &sub));
++
++        let mut bad_cbv = sub.clone();
++        bad_cbv.root_cbvs.push(9);
++        assert!(!mesh_fast_interface_compatible(&sup, &bad_cbv));
++
++        let mut bad_samp = sub.clone();
++        bad_samp.samplers = vec![[5, 6, 7, 8]];
++        assert!(!mesh_fast_interface_compatible(&sup, &bad_samp));
++
++        let mut bad_slot = sub.clone();
++        bad_slot.slot_views = vec![(1, 3)];
++        assert!(!mesh_fast_interface_compatible(&sup, &bad_slot));
++    }
  }
 diff --git a/crates/larp-gpu/src/pipeline/make.rs b/crates/larp-gpu/src/pipeline/make.rs
 index 5c7372f..cb0e8eb 100644
@@ -1487,10 +1608,18 @@ index 5c7372f..cb0e8eb 100644
              container: Vec::new(),
              builder_spilled: OnceLock::new(),
 diff --git a/crates/larp-gpu/src/pipeline/manifest.rs b/crates/larp-gpu/src/pipeline/manifest.rs
-index ae36daf..f0e61d5 100644
+index ae36daf..7e28d7a 100644
 --- a/crates/larp-gpu/src/pipeline/manifest.rs
 +++ b/crates/larp-gpu/src/pipeline/manifest.rs
-@@ -368,6 +368,25 @@ const RUNTIME_ONLY: &[&str] = &[
+@@ -252,6 +252,7 @@ const RUNTIME_ONLY: &[&str] = &[
+     "LARP_KEPT_BY_HEAP",
+     "LARP_MESH_INDIRECT_SPLIT",
+     "LARP_MESH_WIDE",
++    "LARP_MESH_FAST_WIDE",
+     "LARP_MESH_HALF_CHUNKS",
+     "LARP_BENCH_CSV",
+     "LARP_BENCH_CPU",
+@@ -368,6 +369,25 @@ const RUNTIME_ONLY: &[&str] = &[
      "LARP_RT_COMPACT_PREBUILT",
      "LARP_RT_COMPACT_MOST",
      "LARP_RT_SLAB_HEAPS",
@@ -1938,7 +2067,7 @@ index 91f132a..8fc5eaf 100644
      "LARP_KILLS_GO_ON",
      "LARP_SHADER_PROFILES",
 diff --git a/crates/larp-shader/src/emit/lower.rs b/crates/larp-shader/src/emit/lower.rs
-index ce11462..84ead55 100644
+index ce11462..2eaaad5 100644
 --- a/crates/larp-shader/src/emit/lower.rs
 +++ b/crates/larp-shader/src/emit/lower.rs
 @@ -92,6 +92,9 @@ fn legacy_product(m: &mut Module, block: usize, a: V, b: V, fast: bool) -> V {
@@ -1977,6 +2106,240 @@ index ce11462..84ead55 100644
  /// The ten class bits are sNaN, qNaN, -inf, -normal, -subnormal, -0,
  /// +0, +subnormal, +normal and +inf, in that order.
  pub(super) fn emit_float_class(
+@@ -2378,6 +2400,128 @@ pub(super) fn lane_uniform(p: &Program, st: &Structured, all: &[bool]) -> HashSe
+     same
+ }
+ 
++/// Group-uniform VGPR values for mesh vertex mode (`self.vs.is_some()`): seeds
++/// with `Input::MeshGroup` (`seed`) and propagates through unguarded VALU ops
++/// plus read-only `buffer_load_*` and `global_load_*` from group-uniform
++/// addresses (never `scratch_*`, LDS, TFE, stores, or atomics).
++pub(super) fn lane_uniform_mesh_vs(
++    p: &Program,
++    st: &Structured,
++    all: &[bool],
++    seed: &HashSet<Value>,
++) -> HashSet<Value> {
++    let is_mask = |v: Value| st.masks.contains_key(&v) || st.highs.contains_key(&v);
++    let mut same: HashSet<Value> = seed.clone();
++    for b in crate::ir::reverse_postorder(&p.blocks) {
++        let block = &p.blocks[b];
++        let whole = block.preds.iter().all(|&q| all.get(q).copied().unwrap_or(false));
++        for phi in &block.phis {
++            if matches!(phi.reg, Reg::V(_)) && whole && phi.args.iter().all(|a| same.contains(a)) {
++                same.insert(phi.value);
++            }
++        }
++        for (i, inst) in block.insts.iter().enumerate() {
++            if st.guards[b][i].is_some() {
++                continue;
++            }
++            let name = inst.name();
++            let alike = match &inst.fields {
++                Fields::Valu(v)
++                    if v.dpp.is_none()
++                        && v.sdwa.is_none()
++                        && !name.starts_with("v_mbcnt")
++                        && !name.starts_with("v_cmpx")
++                        && !name.starts_with("v_div_fmas")
++                        && !name.contains("lane") =>
++                {
++                    let reads_dst = matches!(
++                        name,
++                        "v_fmac_f32" | "v_mac_f32" | "v_fmac_f16" | "v_mac_f16" | "v_swap_b32" | "v_swap_b16"
++                    ) || name.starts_with("v_dot");
++                    let mut ops = v.src.clone();
++                    if reads_dst && let Some(dst) = v.dst {
++                        ops.push(dst);
++                    }
++                    ops.iter().all(|op| match *op {
++                        Operand::Vector { reg, .. } => {
++                            let read: Vec<Value> = inst
++                                .reads
++                                .iter()
++                                .filter(|r| matches!(r.0, Reg::V(x) if x >= reg))
++                                .map(|r| r.1)
++                                .collect();
++                            !read.is_empty() && read.iter().all(|x| same.contains(x))
++                        }
++                        Operand::Scalar { code, dwords } if code != NULL => {
++                            code != EXEC
++                                && code != EXEC + 1
++                                && (code..code.saturating_add(dwords)).all(|c| {
++                                    inst.read(Reg::S(c)).is_none_or(|x| !is_mask(x) || same.contains(&x))
++                                })
++                        }
++                        Operand::Const(251..=254) | Operand::Attr { .. } => false,
++                        _ => true,
++                    })
++                }
++                Fields::Buffer { addr, soffset, offen, idxen, lds, tfe, .. }
++                    if name.starts_with("buffer_load_") && !lds && !tfe =>
++                {
++                    let soff_ok = match *soffset {
++                        Operand::Scalar { code, dwords } if code != NULL => {
++                            code != EXEC
++                                && code != EXEC + 1
++                                && (code..code.saturating_add(dwords)).all(|c| {
++                                    inst.read(Reg::S(c)).is_none_or(|x| !is_mask(x) || same.contains(&x))
++                                })
++                        }
++                        Operand::Const(c) => !(251..=254).contains(&c),
++                        Operand::Literal(_) => true,
++                        _ => false,
++                    };
++                    let scalars_ok = inst.reads.iter().all(|&(r, x)| match r {
++                        Reg::S(c) => c != EXEC && c != EXEC + 1 && (!is_mask(x) || same.contains(&x)),
++                        _ => true,
++                    });
++                    let addr_ok = if *offen || *idxen {
++                        match *addr {
++                            Operand::Vector { reg, dwords } => (0..dwords).all(|k| {
++                                inst.read(Reg::V(reg.saturating_add(k)))
++                                    .is_some_and(|x| same.contains(&x))
++                            }),
++                            _ => false,
++                        }
++                    } else {
++                        true
++                    };
++                    soff_ok && scalars_ok && addr_ok
++                }
++                Fields::Flat { addr, saddr, lds, .. }
++                    if name.starts_with("global_load_") && !lds =>
++                {
++                    let scalars_ok = inst.reads.iter().all(|&(r, x)| match r {
++                        Reg::S(c) => c != EXEC && c != EXEC + 1 && (!is_mask(x) || same.contains(&x)),
++                        _ => true,
++                    });
++                    let addr_ok = match *addr {
++                        Some(Operand::Vector { reg, dwords }) => (0..dwords).all(|k| {
++                            inst.read(Reg::V(reg.saturating_add(k)))
++                                .is_some_and(|x| same.contains(&x))
++                        }),
++                        None => saddr.is_some(),
++                        _ => false,
++                    };
++                    scalars_ok && addr_ok
++                }
++                _ => false,
++            };
++            if alike {
++                same.extend(inst.writes.iter().filter(|w| w.0 != Reg::Scc).map(|w| w.1));
++            }
++        }
++    }
++    same
++}
++
+ /// VGPR values made of scalars ([`scalar_made`]).
+ #[derive(Default)]
+ struct Made {
+@@ -4579,6 +4723,15 @@ impl<'a> Lower<'a> {
+                 "v_cmp_class_f32" | "v_cmp_class_f16" | "v_cmpx_class_f32" | "v_cmpx_class_f16"
+             )
+         });
++        let uniform = match &exchange {
++            Some((_, false, all)) if !LOCAL_WAVES.get() => lane_uniform(p, x.st, all),
++            None => match (&vs_all, &vs) {
++                (Some(all), Some(v)) => lane_uniform_mesh_vs(p, x.st, all, &v.group),
++                (Some(all), None) => lane_uniform(p, x.st, all),
++                _ => HashSet::new(),
++            },
++            _ => HashSet::new(),
++        };
+         Lower {
+             s,
+             mesh_emu,
+@@ -4663,11 +4816,7 @@ impl<'a> Lower<'a> {
+             local: exchange.is_some() && LOCAL_WAVES.get(),
+             local_ok: false,
+             local_any: LOCAL_ANY.get(),
+-            uniform: match &exchange {
+-                Some((_, false, all)) if !LOCAL_WAVES.get() => lane_uniform(p, x.st, all),
+-                None => vs_all.as_ref().map_or_else(HashSet::new, |all| lane_uniform(p, x.st, all)),
+-                _ => HashSet::new(),
+-            },
++            uniform,
+             joined_alike_memo: std::cell::RefCell::new(HashMap::new()),
+             split_join_needed: false,
+             alike: if exchange.as_ref().is_none_or(|e| !e.1) && !LOCAL_WAVES.get() { alike } else { None },
+@@ -11752,9 +11901,15 @@ impl<'a> Lower<'a> {
+                 self.x.p.blocks[b].insts.iter().any(writes)
+             });
+             if per_lane {
+-                self.s.flags |= flags::WAVE_OPS;
+-                let i32t = self.s.t.i32;
+-                d = self.s.op(c, "waveReadLaneFirst.i32", Attr::NoUnwind, i32t, 118, &[d]);
++                if let Some(vs) = &self.vs {
++                    if !self.uniform.contains(&value) && !vs.group.contains(&value) {
++                        return Err("mesh vertex mode: a scalar load from a lane-varying address");
++                    }
++                } else {
++                    self.s.flags |= flags::WAVE_OPS;
++                    let i32t = self.s.t.i32;
++                    d = self.s.op(c, "waveReadLaneFirst.i32", Attr::NoUnwind, i32t, 118, &[d]);
++                }
+             }
+             addr = self.s.m.bin(c, Bin::Add, addr, d);
+         }
+@@ -15489,6 +15644,21 @@ impl<'a> Lower<'a> {
+                     }),
+                     _ => self.exchange.is_some(),
+                 };
++                if let Some(vs) = &self.vs {
++                    let group = match v.src.first() {
++                        Some(&Operand::Vector { reg, .. }) => {
++                            inst.read(Reg::V(reg)).is_some_and(|x| vs.group.contains(&x))
++                        }
++                        Some(&Operand::Const(c)) => !(251..=254).contains(&c),
++                        Some(&Operand::Scalar { code, .. }) => code != EXEC && code != EXEC + 1,
++                        Some(&Operand::Literal(_)) => true,
++                        _ => false,
++                    };
++                    if (alike || group) && v.dpp.is_none() && v.sdwa.is_none() {
++                        return int(self, a);
++                    }
++                    return Err("mesh vertex mode: a first-lane read of a value that differs between lanes");
++                }
+                 if alike && self.alike.is_some() && v.dpp.is_none() && v.sdwa.is_none() {
+                     // Every lane of the console wave holds the same there (`alike`), inside
+                     // EXEC or not. Optionally keep that fact visible to the host compiler.
+@@ -21642,6 +21812,34 @@ pub(super) mod int_image_load_tests {
+             "v_fmac_f32 reading per-lane accumulator v0 must not be marked uniform"
+         );
+     }
++
++    #[test]
++    fn lane_uniform_mesh_vs_propagates_mesh_group_seed_and_rejects_per_lane() {
++        use std::collections::HashSet;
++        use crate::ir::{Reg, Value};
++        // v5 = seeded Input::MeshGroup; v0 = unseeded per-lane thread id.
++        // v_add_nc_u32 v6, 4, v5 (VOP2 opcode 0x25: src0=0x84=4, vsrc1=v5, vdst=v6) -> group-uniform
++        // v_add_nc_u32 v7, 4, v0 (src0=0x84=4, vsrc1=v0, vdst=v7) -> lane-varying
++        let add_group = vop2(0x25, 6, 5, 0x84);
++        let add_lane = vop2(0x25, 7, 0, 0x84);
++        let bytes: Vec<u8> = [add_group, add_lane, S_ENDPGM]
++            .into_iter()
++            .flat_map(u32::to_le_bytes)
++            .collect();
++        let program = crate::ir::build(&bytes, true, 8).expect("ir");
++        let st = crate::structure::structure(&program).expect("structure");
++        let all = vec![true; program.blocks.len()];
++        let v5_in = program.blocks[0].insts[0]
++            .read(Reg::V(5))
++            .expect("v5 input value");
++        let seed: HashSet<Value> = [v5_in].into_iter().collect();
++        let uniform = super::lane_uniform_mesh_vs(&program, &st, &all, &seed);
++        let v6_out = program.blocks[0].insts[0].writes[0].1;
++        let v7_out = program.blocks[0].insts[1].writes[0].1;
++        assert!(uniform.contains(&v5_in), "seeded MeshGroup input must be uniform");
++        assert!(uniform.contains(&v6_out), "arithmetic on MeshGroup must remain group-uniform");
++        assert!(!uniform.contains(&v7_out), "arithmetic on per-lane v0 must not be uniform");
++    }
+ }
+ 
+ #[cfg(test)]
 diff --git a/crates/larp-shader/src/emit/mod.rs b/crates/larp-shader/src/emit/mod.rs
 index bba8441..e71dc8b 100644
 --- a/crates/larp-shader/src/emit/mod.rs
