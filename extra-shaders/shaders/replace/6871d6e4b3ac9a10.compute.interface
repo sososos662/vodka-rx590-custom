@@ -1,0 +1,11 @@
+# 6871d6e4b3ac9a10.compute.hlsl (CS_TransmissionVolumetrics):
+# On Wave64-only hosts (RX 590 / Vega 64), the original program does not translate
+# (MASK_ELSEWHERE at 0x1f98), so provide its sampler interface for without_translation.
+# Verified against larp/shaders/replace/6871d6e4b3ac9a10.compute.hlsl L120-L138:
+# b0 ud[2] (ud[1].x = table 0, ud[1].y = table 1), t252 table_lists, t253 view_shifts, s0..s5.
+sampler 0 00000092 00c00000 14000000 00000000
+sampler 1 00000092 00c00000 14500000 00000000
+sampler 2 00000000 00c00000 18500000 00000000
+sampler 3 000001b6 00c00000 18500000 00000000
+sampler 4 00003092 00c00000 18500000 00000000 compare
+sampler 5 00000092 00c00000 18500000 00000000

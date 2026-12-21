@@ -16,7 +16,7 @@ jobs:
       - name: Checkout patch repo
         uses: actions/checkout@v4
 
-      - name: Assemble Vodka 0.8.1 + Legacy v0.8.11 (30f6f9ee) + RX 590 V7-Gold Polaris Turbo Mod
+      - name: Assemble Vodka 0.8.1 + Legacy v0.8.11 (30f6f9ee) + RX 590 V7.1-Gold Polaris Turbo Mod
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -37,7 +37,7 @@ jobs:
 
           # Copy 14 Wave64-adapted optimized GPU replacement shaders (28 HLSL variants + 16 PBR headers)
           Copy-Item -Path "extra-shaders\shaders\*" -Destination "vodka-candidate\shaders\" -Recurse -Force
-          Write-Host "Copied 14 Wave64-adapted optimized GPU shaders + 926c46 water interface fix!"
+          Write-Host "Copied 14 Wave64-adapted optimized GPU shaders + 926c46 & 6871d6e4 water interface fixes!"
 
           python -c "p='rx590-hdd-deep-mod.patch'; b=open(p,'rb').read().replace(b'\r\n',b'\n'); open(p,'wb').write(b)"
           Push-Location vodka-candidate
@@ -51,7 +51,7 @@ jobs:
           } finally {
             Pop-Location
           }
-          Write-Host "Applied rx590-hdd-deep-mod.patch (V7-Gold on v0.8.11) cleanly!"
+          Write-Host "Applied rx590-hdd-deep-mod.patch (V7.1-Gold on v0.8.11) cleanly!"
 
       - name: Fetch FidelityFX SDK headers
         working-directory: vodka-candidate

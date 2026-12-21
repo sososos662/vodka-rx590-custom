@@ -401,7 +401,7 @@ index 84560fb..a58e9e3 100644
              *self = Self { arrival: Some(now), ..Self::default() };
              return None;
          }
-@@ -1452,8 +1470,21 @@ impl Cadence {
+@@ -1452,9 +1470,17 @@ impl Cadence {
          Some(step)
      }
  
@@ -412,19 +412,15 @@ index 84560fb..a58e9e3 100644
 +
 +    fn permit_with(&self, now: Instant, caught_up: bool, relaxed: bool) -> bool {
          let Some(interval) = self.interval else { return false };
-+        if relaxed {
-+            let Some(kept) = self.kept else { return !caught_up };
-+            let elapsed = now.saturating_duration_since(kept);
-+            let min_gap = interval / 6;
-+            if caught_up {
-+                return elapsed >= min_gap;
-+            }
-+            return elapsed >= min_gap && (!self.paired || elapsed <= interval.saturating_mul(2));
-+        }
          if caught_up { return false; }
          let Some(kept) = self.kept else { return true };
          let elapsed = now.saturating_duration_since(kept);
-@@ -1463,6 +1494,10 @@ impl Cadence {
++        if relaxed {
++            let min_gap = interval / 6;
++            return elapsed >= min_gap && (!self.paired || elapsed <= interval.saturating_mul(2));
++        }
+         let tolerance = interval / 4;
+@@ -1463,6 +1489,10 @@ impl Cadence {
          elapsed >= tolerance && (!self.paired || elapsed <= interval - tolerance)
      }
  
@@ -435,7 +431,7 @@ index 84560fb..a58e9e3 100644
      fn earliest_real(&self) -> Option<Instant> {
          self.kept?.checked_add(self.interval? / 4)
      }
-@@ -1587,6 +1622,22 @@ fn frame_generation_wait_slice_is_bounded() {
+@@ -1587,6 +1617,24 @@ fn frame_generation_wait_slice_is_bounded() {
      assert_eq!(fg_wait_slice_ms(Duration::from_secs(10)), 100);
  }
  
@@ -451,6 +447,8 @@ index 84560fb..a58e9e3 100644
 +    let next_present = t0 + Duration::from_millis(95);
 +    assert!(!c.permit_with(next_present, false, false));
 +    assert!(c.permit_with(next_present, false, true));
++    // Catch-up stalls must still step aside so GPU-bound FG never locks into a sawtooth.
++    assert!(!c.permit_with(next_present, true, true));
 +    // Low-FPS 140 ms step stays active in relaxed mode instead of resetting.
 +    assert!(c.arrive_with(t0 + Duration::from_millis(190), true, true).is_some());
 +}
