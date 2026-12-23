@@ -15,6 +15,7 @@ Status: compiled locally; `dlssfg` 36/36 unit tests and `cargo check -p larp` pa
 - `rx590-hdd-deep-mod.patch` — full source patch against the assembled Vodka 0.8.1 + Legacy v0.8.11 base (includes V7.1-Gold and the early-exit candidate).
 - `extra-shaders/` — 14 Wave64-adapted optimized GPU replacement shaders (28 HLSL variants + 16 PBR headers) and water interface fixes.
 - `runtime/` — RX 590 launch scripts, wrapper `.cmd` files, `launcher-config.json`, `bindings.ini`, `dittosr/dittosr.ini`, and the hybrid NVMe/HDD helper scripts.
+- `docs/GTA6_RX590_Vodka_Handoff_Guide_20261221.md` ? archived 2026-12-21 handoff / knowledge-base snapshot (historical; describes the pre-deletion local layout and V7.1-Gold state).
 - `.github/workflows/build-rx590-custom.yml` — Win64 CI build (Fat-LTO `vodka.exe` + matching `vodka-launcher.exe` + compiled `shader-replace` artifact, retention 14 days). It fetches the Vodka 0.8.1 base from the upstream mirrors `git.vodka.build` / `git.gtahub.st` (fallback order) and Legacy from `cgz12345/vodka-legacy`.
 
 ## Releases (durable binaries)
