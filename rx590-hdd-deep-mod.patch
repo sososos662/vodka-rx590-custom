@@ -363,7 +363,7 @@ index 512ce4d..65e31a7 100644
      fn v100_ambient_pipeline_test() {
          if host().is_none() {
 diff --git a/crates/larp-gpu/src/dlssfg.rs b/crates/larp-gpu/src/dlssfg.rs
-index 84560fb..a58e9e3 100644
+index 84560fb..19d60a3 100644
 --- a/crates/larp-gpu/src/dlssfg.rs
 +++ b/crates/larp-gpu/src/dlssfg.rs
 @@ -1436,14 +1436,32 @@ struct Cadence {
@@ -401,7 +401,7 @@ index 84560fb..a58e9e3 100644
              *self = Self { arrival: Some(now), ..Self::default() };
              return None;
          }
-@@ -1452,9 +1470,17 @@ impl Cadence {
+@@ -1452,17 +1470,29 @@ impl Cadence {
          Some(step)
      }
  
@@ -420,7 +420,8 @@ index 84560fb..a58e9e3 100644
 +            return elapsed >= min_gap && (!self.paired || elapsed <= interval.saturating_mul(2));
 +        }
          let tolerance = interval / 4;
-@@ -1463,6 +1489,10 @@ impl Cadence {
+         // A real-only recovery breaks the pair. Its next arrival may be a
+         // full interval later, so only enforce the lower bound in that case.
          elapsed >= tolerance && (!self.paired || elapsed <= interval - tolerance)
      }
  
@@ -456,6 +457,21 @@ index 84560fb..a58e9e3 100644
  impl Presenting {
      fn wait_value(&self, target: u64) {
          if self.completed() >= target {
+@@ -2346,6 +2394,14 @@ pub(crate) fn present(
+     if p.refused == Some(wanted) {
+         return aside(p, failed);
+     }
++    // catch_up has already shown the kept picture and cleared what waited; a
++    // generation now would only be dropped at permit_with, so skip it.
++    if caught_up {
++        aside(p, &DROPPED);
++        p.failures = 0;
++        p.cadence.kept = Some(Instant::now());
++        return false;
++    }
+     let Some(pictures) = p.pictures_for(size, format, each as usize, over) else {
+         give_up(generator, format_args!("no textures for the generated frames"));
+         return aside(p, failed);
 diff --git a/crates/larp-gpu/src/draw.rs b/crates/larp-gpu/src/draw.rs
 index 1dcfcf5..62d284a 100644
 --- a/crates/larp-gpu/src/draw.rs

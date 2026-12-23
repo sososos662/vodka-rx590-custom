@@ -16,7 +16,7 @@ jobs:
       - name: Checkout patch repo
         uses: actions/checkout@v4
 
-      - name: Assemble Vodka 0.8.1 + Legacy v0.8.11 (30f6f9ee) + RX 590 V7.1-Gold Polaris Turbo Mod
+      - name: Assemble Vodka 0.8.1 + Legacy v0.8.11 (30f6f9ee) + RX 590 V7.1-Gold + early-exit candidate
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -29,8 +29,19 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           git init vodka-base
-          git -C vodka-base fetch --depth=1 --no-tags https://github.com/skuza-oss/vodka.git da4549a766325faecbd58d7c0b830b1614d2b44b:refs/heads/vodka081
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $vodkaCommit = 'da4549a766325faecbd58d7c0b830b1614d2b44b'
+          $vodkaMirrors = @(
+            'https://git.vodka.build/skuza/vodka.git',
+            'https://git.gtahub.st/skuza/vodka.git'
+          )
+          $fetched = $false
+          foreach ($mirror in $vodkaMirrors) {
+            Write-Host "Fetching Vodka 0.8.1 base $vodkaCommit from $mirror"
+            git -C vodka-base fetch --depth=1 --no-tags $mirror "${vodkaCommit}:refs/heads/vodka081"
+            if ($LASTEXITCODE -eq 0) { $fetched = $true; break }
+            Write-Warning "Fetch from $mirror failed (exit $LASTEXITCODE); trying next mirror"
+          }
+          if (-not $fetched) { throw 'Could not fetch Vodka 0.8.1 base from any upstream mirror' }
 
           python legacy/tools/prepare-vodka081.py --vodka vodka-base --out vodka-candidate --ledger candidate081.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -51,7 +62,7 @@ jobs:
           } finally {
             Pop-Location
           }
-          Write-Host "Applied rx590-hdd-deep-mod.patch (V7.1-Gold on v0.8.11) cleanly!"
+          Write-Host "Applied rx590-hdd-deep-mod.patch (V7.1-Gold + early-exit candidate on v0.8.11) cleanly!"
 
       - name: Fetch FidelityFX SDK headers
         working-directory: vodka-candidate
@@ -152,6 +163,7 @@ jobs:
           Copy-Item BUILD-ID.txt,SHADER-PACK-SHA256.txt,rx590-hdd-deep-mod.patch,README.md stage/
           Copy-Item legacy/docs/v081-sync.md stage/
           Copy-Item vodka-candidate/LICENSE stage/
+          Copy-Item runtime stage/runtime -Recurse
 
           Write-Host "=== Staged files ==="
           Get-ChildItem stage | Select-Object Name, Length
