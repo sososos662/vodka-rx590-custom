@@ -29,6 +29,7 @@ GitHub Actions artifacts expire after 14 days, so the compiled drop-in files are
 | `vodka-launcher.exe` | `1BBB5443A9DAA417F4FB815FAAA24FFCF8ABA81662C564A7095ADB7BDA94B0BA` |
 | `shader-replace-v7.1-20261221-557b3e0b.zip` | `07D326757B3A87F972112F43B6000FC9D6AF05364671E12EA21E58F27CE4D1A6` |
 | `rx590-runtime-config-20261222.zip` | `B9192F6768438370FF0644AB773BCBADDC2A348DB316E71A8B01E8DF4CAC5FA8` |
+| `rx590-port-data-saves-20261222.zip` | `F837D81D21F84A925A0082F3E0921886DAD733A90D95403576301010C59005C6` |
 
 `vodka-v7.1-early-exit-candidate-local-20261222.exe` is the original locally built candidate (37,546,496 bytes). `vodka-launcher.exe` and the shader pack (SHA-256 folder fingerprint `557b3e0b26f1e2255270ebe196c7a2cab7785f81a24eb391438e6280392c89ca`) are byte-identical to all files in the successful CI artifact from run #11.
 
@@ -41,9 +42,11 @@ GitHub Actions artifacts expire after 14 days, so the compiled drop-in files are
 
 The rollback executable is byte-identical to the CI run #11 artifact built from `897b238`.
 
+`rx590-port-data-saves-20261222.zip` (627,608 bytes, 23 files, 2.7 MB uncompressed) is a full backup of `C:\port\data`: saves (`7952987A\saves`), `settings.ini`, profile storage/settings and `vram-observed.json`. It is attached to both releases; extract it into `C:\port` to restore `C:\port\data`.
+
 ## Restoring the RX 590 setup after local deletion
 
-Game data, third-party runtime binaries, saves, logs and shader caches are not stored in this repository.
+Game data, third-party runtime binaries, logs and shader caches are not stored in this repository. Saves/settings (`C:\port\data`) are archived in the release asset `rx590-port-data-saves-20261222.zip`.
 
 1. **Restore game files** (not hosted here): `D:\Games\GTA.6.Recomp-InsaneRamZes\Game` with `game_scarlett_master.exe`. The optional hybrid layout uses `C:\GTA6_NVMe` plus symlinks/junctions recreated by `Move-HotRPFs-To-NVMe-Admin.cmd`; `Restore-All-To-HDD.cmd` reverses it.
 2. **Create `C:\port`** and place:
@@ -51,11 +54,12 @@ Game data, third-party runtime binaries, saves, logs and shader caches are not s
    - `vodka-launcher.exe` from the release.
    - Extract `shader-replace-v7.1-20261221-557b3e0b.zip` into `C:\port` (creates `C:\port\shader-replace`).
    - Extract `rx590-runtime-config-20261222.zip` into `C:\port` (creates the launch scripts, wrapper `.cmd` files, config files and `dittosr\dittosr.ini`).
+   - Extract `rx590-port-data-saves-20261222.zip` into `C:\port` (restores `C:\port\data` with saves, settings and profile storage).
 3. **Restore third-party dependencies** into `C:\port` from official vendor/upstream packages: `dittosr\` (DittoSR 0.7.1), `fsr\`, `xess\`, `dlss\`, `streamline\`, `D3D12\`, `webview\` and `licenses\`. `launcher-config.json` and `Launch-RX590-Mod.ps1` assume the `C:\port` layout.
 4. **Launch**: double-click `Play-RX590-Mod.cmd` (Turbo, DittoSR Quality `1280x720 -> 1920x1080`, sharpening off, 2x MVFG) or `Open-VodkaGUI-Mod.cmd`. Logs are written to `C:\port\logs\`. Do not switch Upscaler/Mode/FG live via F10.
-5. **Caches/data**: `C:\port\cache` and `C:\port\data` are recreated automatically; the first launch rebuilds the shader/DirectStorage cache (up to 20 GiB plain cache).
+5. **Caches/data**: `C:\port\data` comes from the saves archive above (or is recreated if starting fresh); `C:\port\cache` is recreated automatically and the first launch rebuilds the shader/DirectStorage cache (up to 20 GiB plain cache).
 6. **Rebuild from source**: run the `Build Vodka RX 590 Custom (Win64)` GitHub Actions workflow; its artifact is kept for 14 days. Releases above are the durable copies.
 
 ## Not included
 
-Game files, Vodka Legacy runtime third-party binaries/DLLs, DittoSR/MVFG binaries, saves, shader caches, logs, and local `_backup_*` directories.
+Game files, Vodka Legacy runtime third-party binaries/DLLs, DittoSR/MVFG binaries, shader caches, logs, and local `_backup_*` directories.
